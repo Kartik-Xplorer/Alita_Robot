@@ -124,14 +124,19 @@ func (s *Server) RegisterHealth() {
 		w.Header().Set("Content-Type", "application/json")
 
 		dbHealthy := checkDatabase()
-		redisHealthy := checkRedis()
+		cacheDisabled := config.AppConfig != nil && config.AppConfig.DisableCache
+		checks := map[string]bool{
+			"database": dbHealthy,
+		}
+		redisHealthy := true
+		if !cacheDisabled {
+			redisHealthy = checkRedis()
+			checks["redis"] = redisHealthy
+		}
 
 		status := HealthStatus{
-			Status: "healthy",
-			Checks: map[string]bool{
-				"database": dbHealthy,
-				"redis":    redisHealthy,
-			},
+			Status:  "healthy",
+			Checks:  checks,
 			Version: config.AppConfig.BotVersion,
 			Uptime:  time.Since(s.startTime).String(),
 		}
@@ -141,12 +146,32 @@ func (s *Server) RegisterHealth() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 
+		if r.Method == http.MethodHead {
+			return
+		}
+
 		if err := json.NewEncoder(w).Encode(status); err != nil {
 			log.Errorf("[HTTPServer] Failed to encode health status: %v", err)
 		}
 	})
 
-	log.Info("[HTTPServer] Registered /health endpoint")
+	// Lightweight keep-alive endpoint for external cron jobs (supports GET and HEAD).
+	s.mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodHead {
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]string{
+			"status":  "ok",
+			"service": "SealedAgent",
+			"uptime":  time.Since(s.startTime).String(),
+		}); err != nil {
+			log.Errorf("[HTTPServer] Failed to encode healthz status: %v", err)
+		}
+	})
+
+	log.Info("[HTTPServer] Registered /health and /healthz endpoints")
 }
 
 func (s *Server) SetMetricsAuthToken(token string) {

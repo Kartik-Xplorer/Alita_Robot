@@ -1,7 +1,7 @@
 services:
   # Main bot service
   - type: web
-    name: alita-robot
+    name: sealed-agent
     runtime: docker
     dockerfilePath: ./docker/alpine
     dockerContext: .
@@ -16,25 +16,22 @@ services:
         sync: false
       - key: DATABASE_URL
         fromDatabase:
-          name: alita-db
+          name: sealedagent-db
           property: connectionString
-      - key: REDIS_ADDRESS
-        fromService:
-          type: redis
-          name: alita-redis
-          property: hostport
+      - key: DISABLE_CACHE
+        value: "true"
+      - key: USE_WEBHOOKS
+        value: "true"
+      - key: WEBHOOK_DOMAIN
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
       - key: AUTO_MIGRATE
         value: "true"
       - key: HTTP_PORT
         value: "10000"
-  # Redis service
-  - type: redis
-    name: alita-redis
-    plan: free
-    maxmemoryPolicy: noeviction
-    ipAllowList: [] # Allow all internal services
 
 databases:
-  - name: alita-db
+  - name: sealedagent-db
     plan: free
-    databaseName: alita_robot
+    databaseName: sealed_agent

@@ -347,6 +347,24 @@ func TestRegisterHealth(t *testing.T) {
 	}
 }
 
+func TestRegisterHealthz(t *testing.T) {
+	s := New(8080, time.Now())
+	s.RegisterHealth()
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, "/healthz", nil)
+		rr := httptest.NewRecorder()
+		s.mux.ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Errorf("%s /healthz: expected status 200, got %d", method, rr.Code)
+		}
+		if ct := rr.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+			t.Errorf("%s /healthz: expected application/json content type, got %s", method, ct)
+		}
+	}
+}
+
 func TestRegisterMetrics(t *testing.T) {
 	s := New(8080, time.Now())
 	s.RegisterMetrics()

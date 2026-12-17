@@ -40,8 +40,8 @@ const (
 )
 
 const (
-	DefaultWelcome = "Hey {first}, how are you?"
-	DefaultGoodbye = "Sad to see you leaving {first}"
+	DefaultWelcome = "🦭 Welcome aboard, {first}!\n\nSend a 🦭 in the chat to awaken the ancient seal.\n\nYou have been warned. The dolphins are watching."
+	DefaultGoodbye = "🌊 Fair winds and following seas, {first}! The harbour will miss you."
 )
 
 func withSpan(ctx context.Context, op string, model any, fn func(ctx context.Context, span trace.Span) error) error {

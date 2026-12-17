@@ -10,7 +10,6 @@ es:button_no                    # "No" is Spanish for no
 es:common_no                    # "No" is Spanish for no
 fr:common_time_minute           # "minute" is French
 fr:common_time_minutes          # "minutes" is French
-fr:help_button_configuration    # "Configuration" is French
 fr:message_type_audio           # "audio" is French
 fr:message_type_document        # "document" is French
 fr:message_type_photo           # "photo" is French

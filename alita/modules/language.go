@@ -25,7 +25,7 @@ func (moduleStruct) genFullLanguageKb(langCode string) [][]gotgbot.InlineKeyboar
 	return withHelpTranslateRow(keyboard.MakeLanguageKeyboard(), langCode)
 }
 
-// withHelpTranslateRow appends the Crowdin "help translate" link row, labelled in langCode.
+// withHelpTranslateRow appends the "help translate" contact link row, labelled in langCode.
 func withHelpTranslateRow(kb [][]gotgbot.InlineKeyboardButton, langCode string) [][]gotgbot.InlineKeyboardButton {
 	tr := i18n.MustNewTranslator(langCode)
 	helpTranslateText := tr.String("language_help_translate")
@@ -34,7 +34,7 @@ func withHelpTranslateRow(kb [][]gotgbot.InlineKeyboardButton, langCode string) 
 		[]gotgbot.InlineKeyboardButton{
 			{
 				Text: helpTranslateText,
-				Url:  "https://crowdin.com/project/alita_robot",
+				Url:  "https://t.me/synqd",
 			},
 		},
 	)

@@ -459,7 +459,7 @@ devs_help_msg:
   × /leavechat: Forzar al bot a salir de un chat especificado."
 filters_help_msg:
   "Los filtros no distinguen mayúsculas y minúsculas; cada vez que alguien diga tus palabras
-  disparadoras, ¡Alita responderá algo más! Esto se puede usar para crear tus comandos,
+  disparadoras, ¡SealedAgent responderá algo más! Esto se puede usar para crear tus comandos,
   si lo deseas.
 
 
@@ -524,7 +524,7 @@ formatting_fillings: "<b>Rellenos</b>
   - <code>{preview}</code>: Habilita las vistas previas de enlaces (solo notas).
 
   - <code>{nonotif}</code>: Deshabilita la notificación para ese mensaje (solo notas)."
-formatting_help_msg: "Alita soporta un gran número de opciones de formato para hacer tus mensajes más expresivos. ¡Echa un vistazo haciendo clic en los botones de abajo!
+formatting_help_msg: "SealedAgent soporta un gran número de opciones de formato para hacer tus mensajes más expresivos. ¡Echa un vistazo haciendo clic en los botones de abajo!
 
   *Comandos de usuario*:
 
@@ -589,7 +589,7 @@ formatting_random: |
   Esto elegirá aleatoriamente entre enviar el primer mensaje, "hola", o el segundo
   mensaje, "cómo estás".
 
-  ¡Usa esto para hacer que Alita se sienta un poco más personalizada! (solo funciona en filtros/notas)
+  ¡Usa esto para hacer que SealedAgent se sienta un poco más personalizado! (solo funciona en filtros/notas)
 
   Ejemplo de filtro:
 
@@ -635,32 +635,27 @@ greetings_help_msg:
 
   × /autoapprove `<yes/no/on/off>`: Aprobar automáticamente las solicitudes de ingreso."
 help_about:
-  "@%s es uno de los administradores de grupos más rápidos y con más funciones.
+  "🦭 <b>SealedAgent</b> (@%s) es un compañero inteligente y confiable para la moderación de comunidades, impulsado por <b>SEAL</b>.
 
 
-  Alita ✨ es desarrollado y mantenido activamente por @DivideProjects!
+  Diseñado para mantener tu comunidad segura, organizada y en aguas tranquilas.
 
 
-  ¡Alita ha estado en línea desde 2020 y ha servido a miles de grupos con cientos
-  de miles de usuarios!
-
-
-  <b>Por qué Alita:</b>
+  <b>Por qué SealedAgent:</b>
 
   - Simple: Uso fácil y compatible con muchos comandos de bot.
 
-  - Con funciones: Muchas funciones que otros bots de administración de grupos no tienen.
+  - Completo: Muchas funciones que otros bots de administración de grupos no tienen.
 
-  - Rápido: ¿Adivina qué? No está hecho usando Python, usamos <a href='https://go.dev/'>Go</a>
-  como nuestro lenguaje de programación principal.
+  - Rápido: Desarrollado en <a href='https://go.dev/'>Go</a> para un rendimiento ágil y confiable.
 
 
   <b>Versión actual:</b> %s"
-help_configuration_step-1: "Bienvenido a la Configuración de Alita
+help_configuration_step-1: "🦭 Bienvenido a la Configuración de SealedAgent
 
 
-  ¡Lo primero que debes hacer es añadir Alita ✨ a tu grupo! Para hacer eso, presiona el
-  botón de abajo y selecciona tu grupo, luego presiona Listo para continuar el tutorial."
+  Lo primero que debes hacer es añadir SealedAgent a tu grupo. Para ello, presiona el
+  botón de abajo y selecciona tu grupo, luego presiona Listo para continuar."
 help_configuration_step-2: "¡Ok, bien hecho!
 
 
@@ -691,24 +686,18 @@ help_configuration_step-3: "¡Excelente!
 
 
   Si tienes alguna dificultad configurándome en tu grupo, no dudes
-  en venir a @DivideSupport.
+  en contactar con @synqd.
 
-  Nos encantaría ayudarte."
-help_donatetext: "¿Así que quieres donar? ¡Increíble!
+  Con gusto te ayudaremos."
+help_donatetext: "¿Quieres apoyar a SealedAgent? ¡Muchas gracias!
 
-  Cuando donas, todos los fondos van hacia mi desarrollo lo que me hace rápido y
-  receptivo.
+  Impulsado por SEAL: tu apoyo ayuda a mantener la infraestructura rápida, confiable y en constante mejora.
 
-  Tu donación también podría conseguirme una o dos funciones nuevas, que no pude obtener
-  debido a limitaciones del servidor.
-
-  ¡Todos los fondos se destinarían a mis servicios como base de datos, almacenamiento y alojamiento!
-
-  Puedes donar contactando a mi propietario aquí: @DivideProjectsBot"
+  Para contribuir o saber más, contacta con @synqd."
 language_flag: 🇪🇸
 language_name: Español
 help_help_msg:
-  "El punto de entrada principal y sistema de navegación de Alita Robot.
+  "🧭 Bitácora del Capitán — ¿Perdido en el mar? No te preocupes. Aquí tienes tu carta de navegación para SealedAgent, impulsado por SEAL.
 
   *Comandos de navegación:*
 
@@ -737,7 +726,7 @@ languages_help_msg: "¿No puedes cambiar el idioma del bot?
   × /lang: Cambia el idioma del bot para ti o el grupo.
 
 
-  Puedes ayudarnos a llevar el bot a más idiomas ayudando en [Crowdin](https://crowdin.com/project/alita_robot)"
+  ¿Quieres ayudar a mejorar las traducciones o sugerir un nuevo idioma? Contacta con @synqd."
 locks_help_msg: "*Solo administrador*:
 
   × /lock `<tipo> [tipo ...]`: Bloquear uno o más tipos de bloqueo (ver /locktypes).
@@ -910,7 +899,7 @@ reports_help_msg:
   × /reports `mute <N>` / `mute off`: silenciar a un usuario cuando N (2-20) miembros distintos tengan reportes abiertos contra él, hasta que un administrador decida y durante 24 horas como máximo. Desactivado por defecto; nunca se aplica a administradores ni a usuarios aprobados.
 
 
-  Para reportar a un usuario, simplemente responde a su mensaje con @admin o /report; Alita
+  Para reportar a un usuario, simplemente responde a su mensaje con @admin o /report; SealedAgent
   entonces responderá con un mensaje indicando que los administradores han sido notificados.
 
   DEBES responder a un mensaje para reportar a un usuario; ¡no puedes usar @admin para etiquetar
@@ -1481,8 +1470,8 @@ main_bot_command_start: "Inicia el Bot"
 main_bot_command_help: "Revisar sección de Ayuda del bot"
 
 # Help module strings
-help_info_about_header: "Información y Acerca de\n\nAquí están algunas de las preguntas frecuentes sobre Alita."
-help_news_channel_text: "Únete a mi <a href='https://t.me/AlitaRobotUpdates'>Canal de Noticias</a> para obtener información sobre todas las últimas actualizaciones."
+help_info_about_header: "Acerca de SealedAgent 🦭\n\nImpulsado por SEAL. Aquí tienes todo lo que necesitas saber."
+help_news_channel_text: "Únete a <a href='https://t.me/sealchats'>@sealchats</a> para enterarte de las últimas actualizaciones de SealedAgent y novedades de SEAL."
 help_all_commands_usage: "Todos los comandos empiezan con /"
 help_button_about_me: "Acerca de mí 👨‍💻"
 help_button_news_channel: "Canal de Noticias 📢"
@@ -1490,11 +1479,11 @@ help_button_support_group: "Grupo de Soporte 👥"
 help_button_configuration: "Configuración ⚙️"
 help_button_about: "Acerca de ✨"
 help_button_add_to_chat: "➕ ¡Añádeme al chat!"
-help_button_add_alita: "➕ ¡Añadir Alita al chat!"
+help_button_add_alita: "➕ ¡Añadir SealedAgent al chat!"
 help_button_share: "📤 Compartir"
-help_share_text: "Alita Robot: un bot gratuito y de código abierto para administrar grupos de Telegram."
+help_share_text: "SealedAgent — un compañero inteligente de moderación para comunidades en Telegram, impulsado por SEAL."
 help_about_panel_hint: "\n\n📊 Administradores: abran el panel cuando quieran desde el botón de menú junto al cuadro de mensaje."
-help_button_commands_help: "📚 Comandos y Ayuda"
+help_button_commands_help: "🧭 Bitácora del Capitán"
 help_button_language: "Idioma 🌏"
 help_click_button_info: "¡Haz clic en el botón de abajo para obtener información sobre mí!"
 help_click_here: "¡Haz clic aquí para ayuda!"
@@ -1624,28 +1613,28 @@ language_invalid_selection: "Selección de idioma inválida."
 bot_updates_need_supergroup: "Lo siento, pero para usar todas mis funciones, necesitas convertir este grupo en supergrupo."
 bot_updates_thanks_for_adding: "¡Gracias por añadirme en tu grupo!"
 bot_updates_button_expired: "Este botón ha expirado, Por favor usa el comando de nuevo."
-bot_updates_creators_plug: "\nSigue a @DivideProjects para más bots útiles de mis creadores."
+bot_updates_creators_plug: "\nSigue a @sealchats para más novedades y actualizaciones de SEAL."
 bot_updates_make_me_admin: "\n\n¡Hazme administrador para usar todas mis funciones!"
 
 # Formatting module additional strings
 formatting_press_button: "¡Presiona el botón de abajo para obtener Ayuda de Markdown!"
-formatting_large_options: "Alita soporta un gran número de opciones de formato para hacer tus mensajes más expresivos. ¡Echa un vistazo!"
+formatting_large_options: "SealedAgent soporta un gran número de opciones de formato para hacer tus mensajes más expresivos. ¡Echa un vistazo!"
 
 # Help module additional strings
-help_bot_intro: "¡Hola! Mi nombre es Alita ✨.\n¡Estoy aquí para ayudarte a administrar tus grupos!\nPresiona /help para saber más sobre cómo usarme a mi máximo potencial.\n"
+help_bot_intro: "🦭 ¡Ahoy, humano!\n\nSoy SealedAgent, tu foca amigable del vecindario y guardiana de estas aguas comunitarias.\n\nMantengo el spam fuera del puerto, vigilo los problemas y ayudo a la tripulación a navegar sin contratiempos.\n\n¡Ponte el esnórquel, ponte cómodo y hagamos olas!\n\n⚓ Impulsado por SEAL.\n"
 help_pm_intro: |
-  ¡Hola %s!
-  Mi nombre es Alita ✨.
+  ¡Hola %s! 🦭
+  Soy SealedAgent, impulsado por SEAL.
 
-  Soy un bot de administración de grupos, ¡aquí para ayudarte a moverte y mantener el orden en tus grupos!
-  Tengo muchas funciones útiles, como control de flood, un sistema de advertencias, un sistema de notas, e incluso respuestas predeterminadas en ciertas palabras clave.
+  Soy un bot de administración de grupos, aquí para ayudarte a mantener el orden y proteger tu comunidad.
+  Cuento con control de flood, sistema de advertencias, notas, filtros, verificación CAPTCHA y mucho más.
 
   Comandos útiles:
-  - /start: ¡Me inicia! Probablemente ya has usado esto.
-  - /help: Te envía este mensaje; ¡Te contaré más sobre mí!
-  - /donate: Te da información sobre cómo apoyarme y a mi creador.
+  - /start: Muestra el menú de bienvenida.
+  - /help: Explora todos los módulos y comandos disponibles.
+  - /donate: Información sobre cómo apoyar a SealedAgent.
 
-  Si tienes algún error o preguntas sobre cómo usarme, echa un vistazo a mi <a href="https://alita-docs.divkix.me">sitio web</a>, o dirígete a @DivideSupport.
+  Para actualizaciones, sigue a @sealchats. Si tienes errores o preguntas, contacta con @synqd.
 
 # Captcha module additional strings
 captcha_settings_header: "<b>Configuración de Captcha:</b>"

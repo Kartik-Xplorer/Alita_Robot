@@ -379,6 +379,31 @@ func drawIconAward(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
 	drawIconPolyline(img, ox, oy, size, [][2]float64{{9, 13.5}, {7.5, 21.5}, {12, 19}, {16.5, 21.5}, {15, 13.5}}, 1.6, col)
 }
 
+func drawIconCompass(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	cx, cy := iconPt(ox, oy, size, 12, 12)
+	drawArc(img, cx, cy, (9.5/24.0)*size, 1.6, 0, 360, col, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{16.2, 7.8}, {14.1, 14.1}, {7.8, 16.2}, {9.9, 9.9}, {16.2, 7.8}}, 1.5, col)
+}
+
+func drawIconFlame(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{12, 2.5}, {16.5, 8.5}, {18.5, 13}, {16.5, 18.5}, {12, 21}, {7.5, 18.5}, {5.5, 13}, {8.5, 9}, {12, 2.5},
+	}, 1.6, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{12, 13}, {14, 16}, {12, 19}, {10, 16}, {12, 13}}, 1.4, col)
+}
+
+func drawIconHeart(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{12, 20.5}, {4.5, 13.5}, {3.5, 8.5}, {6.5, 5}, {10, 5.5}, {12, 8}, {14, 5.5}, {17.5, 5}, {20.5, 8.5}, {19.5, 13.5}, {12, 20.5},
+	}, 1.6, col)
+}
+
+func drawIconZap(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{13, 2.5}, {4.5, 13.5}, {11.5, 13.5}, {10.5, 21.5}, {19.5, 10.5}, {12.5, 10.5}, {13, 2.5},
+	}, 1.6, col)
+}
+
 func drawAvatarCircle(img *image.RGBA, cx, cy, r int, avatarBytes []byte, fallbackLetter string, boldFace font.Face) {
 	// Crisp white border ring
 	ringW := 3
@@ -651,30 +676,55 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 		chipX += chipW + chipGap
 	}
 
-	// Bottom Milky Frosted Ribbon
+	// Bottom Milky Frosted Telemetry Strip (4 distinct metrics, no speedometer duplication)
 	drawRoundedGlassPanel(img, 0, 318, float64(W), 78, 0,
 		color.NRGBA{255, 255, 255, 58}, color.NRGBA{255, 255, 255, 32}, color.NRGBA{255, 255, 255, 95})
 
-	rankLabel := fmt.Sprintf("%s · LVL %d", in.Stats.Rank.Title, in.Stats.Rank.Level)
-	drawText(img, fSub, 44, 364, rankLabel, color.NRGBA{255, 255, 255, 255})
-
-	nextLabel := fmt.Sprintf("%d%% -> %s", in.Stats.Rank.ProgressPct, in.Stats.Rank.NextTitle)
+	rankSub := fmt.Sprintf("%s pts · Next: %s", formatCommaInt(in.Stats.GlobalPoints), in.Stats.Rank.NextTitle)
 	if in.Stats.Rank.MaxRank {
-		nextLabel = "100% · Max Rank"
+		rankSub = fmt.Sprintf("%s pts · Max Rank", formatCommaInt(in.Stats.GlobalPoints))
 	}
-	nextW := measureTextWidth(fMono, nextLabel)
-	drawText(img, fMono, W-44-nextW, 363, nextLabel, color.NRGBA{255, 255, 255, 240})
 
-	// Hatched XP Bar inside ribbon
-	xpX := 44 + measureTextWidth(fSub, rankLabel) + 28
-	xpEnd := W - 44 - nextW - 28
-	if xpEnd-xpX > 120 {
-		xpW := float64(xpEnd - xpX)
-		drawRoundedGlassPanel(img, float64(xpX), 350, xpW, 14, 7,
-			color.NRGBA{255, 255, 255, 40}, color.NRGBA{255, 255, 255, 25}, color.NRGBA{255, 255, 255, 70})
-		fillW := math.Max(14, xpW*float64(in.Stats.Rank.ProgressPct)/100.0)
-		drawRoundedGlassPanel(img, float64(xpX), 350, fillW, 14, 7,
-			color.NRGBA{255, 255, 255, 245}, color.NRGBA{224, 242, 254, 235}, color.NRGBA{255, 255, 255, 0})
+	type footerStat struct {
+		x     int
+		title string
+		sub   string
+		draw  func(*image.RGBA, float64, float64, float64, color.NRGBA)
+	}
+	footerStats := []footerStat{
+		{
+			x:     44,
+			title: fmt.Sprintf("%s · LVL %d", in.Stats.Rank.Title, in.Stats.Rank.Level),
+			sub:   rankSub,
+			draw:  drawIconCompass,
+		},
+		{
+			x:     388,
+			title: fmt.Sprintf("%dd Streak", in.Stats.CurrentStreak),
+			sub:   fmt.Sprintf("Best: %dd · %d daily", in.Stats.BestStreak, in.Stats.DailyClaims),
+			draw:  drawIconFlame,
+		},
+		{
+			x:     668,
+			title: fmt.Sprintf("%d Kudos", in.Stats.KudosReceived),
+			sub:   fmt.Sprintf("%d in this chat", in.Stats.ChatKudos),
+			draw:  drawIconHeart,
+		},
+		{
+			x:     938,
+			title: fmt.Sprintf("%d Duel Wins", in.Stats.DuelWins),
+			sub:   fmt.Sprintf("%d in this chat", in.Stats.ChatDuelWins),
+			draw:  drawIconZap,
+		},
+	}
+
+	for i, fs := range footerStats {
+		if i > 0 {
+			drawLine(img, float64(fs.x-24), 334, float64(fs.x-24), 382, 1.2, color.NRGBA{255, 255, 255, 48})
+		}
+		fs.draw(img, float64(fs.x), 334, 20, color.NRGBA{224, 242, 254, 245})
+		drawText(img, fSub, fs.x+28, 352, fs.title, color.NRGBA{255, 255, 255, 255})
+		drawText(img, fSmall, fs.x+28, 376, fs.sub, color.NRGBA{224, 242, 254, 210})
 	}
 
 	var buf bytes.Buffer

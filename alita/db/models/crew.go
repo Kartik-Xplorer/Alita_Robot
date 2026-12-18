@@ -15,6 +15,13 @@ type CrewGlobalStats struct {
 	LongestWord    string    `gorm:"column:longest_word;not null;default:''"`
 	SecretsTitles  int       `gorm:"column:secrets_titles;not null;default:0"`
 	SecretsRare    int       `gorm:"column:secrets_rare;not null;default:0"`
+	CurrentStreak  int       `gorm:"column:current_streak;not null;default:0"`
+	BestStreak     int       `gorm:"column:best_streak;not null;default:0"`
+	LastStreakDay  string    `gorm:"column:last_streak_day;not null;default:''"`
+	LastDailyDay   string    `gorm:"column:last_daily_day;not null;default:''"`
+	KudosReceived  int       `gorm:"column:kudos_received;not null;default:0"`
+	DuelWins       int       `gorm:"column:duel_wins;not null;default:0"`
+	DailyClaims    int       `gorm:"column:daily_claims;not null;default:0"`
 	FirstSeenAt    time.Time `gorm:"column:first_seen_at"`
 	LastSeenAt     time.Time `gorm:"column:last_seen_at"`
 }
@@ -31,6 +38,8 @@ type CrewChatStats struct {
 	Messages      int64     `gorm:"column:messages;not null;default:0"`
 	HarbourPoints int64     `gorm:"column:harbour_points;not null;default:0"`
 	GameWins      int       `gorm:"column:game_wins;not null;default:0"`
+	KudosReceived int       `gorm:"column:kudos_received;not null;default:0"`
+	DuelWins      int       `gorm:"column:duel_wins;not null;default:0"`
 	FirstSeenAt   time.Time `gorm:"column:first_seen_at"`
 	LastSeenAt    time.Time `gorm:"column:last_seen_at"`
 }

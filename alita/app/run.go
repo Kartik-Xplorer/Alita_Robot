@@ -552,7 +552,12 @@ func postInit(b *gotgbot.Bot, d *ext.Dispatcher, username string, mode string, c
 		// Crew & Games
 		{Command: "rank", Description: "View your Crew Passport & Harbour Rank"},
 		{Command: "lb", Description: "View this group's top sailors Crewboard"},
-		{Command: "sealword", Description: "Play 5-letter SealWord guessing game"},
+		{Command: "daily", Description: "Claim your daily Harbour Tide streak bonus"},
+		{Command: "toast", Description: "Send +1 Kudos & points to a helpful sailor"},
+		{Command: "duel", Description: "Challenge someone to a 1v1 Sea Duel"},
+		{Command: "chain", Description: "Start a drop-in Word Chain relay"},
+		{Command: "spy", Description: "Start a Deep Sea Spy social deduction game"},
+		{Command: "sealword", Description: "Play 4-7 letter SealWord guessing game"},
 		{Command: "lettertide", Description: "Start a Letter Tide word battle"},
 		{Command: "fishrush", Description: "Start a Fish Rush reflex duel"},
 		{Command: "endgame", Description: "Stop active game in this group"},

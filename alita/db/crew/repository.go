@@ -110,12 +110,18 @@ type globalDelta struct {
 	longestWord    string
 	secretsTitles  int
 	secretsRare    int
+	kudosReceived  int
+	duelWins       int
+	dailyClaims    int
+	streakDay      string
 }
 
 type chatDelta struct {
-	messages int64
-	points   int64
-	gameWins int
+	messages      int64
+	points        int64
+	gameWins      int
+	kudosReceived int
+	duelWins      int
 }
 
 // PassportStats aggregates all global and current-group metrics for rendering /passport.
@@ -129,6 +135,8 @@ type PassportStats struct {
 	ChatMessages   int64
 	ChatPoints     int64
 	ChatWins       int
+	ChatKudos      int
+	ChatDuelWins   int
 	GlobalMessages int64
 	GlobalPoints   int64
 	GlobalWins     int
@@ -136,6 +144,11 @@ type PassportStats struct {
 	LongestWord    string
 	SecretsTitles  int
 	SecretsRare    int
+	CurrentStreak  int
+	BestStreak     int
+	KudosReceived  int
+	DuelWins       int
+	DailyClaims    int
 	Rank           RankInfo
 }
 
@@ -206,10 +219,199 @@ func RecordMessage(chatID, userID int64, displayName, username string) {
 	g := defaultTracker.ensureGlobalLocked(userID, displayName, username)
 	g.messages++
 	g.points += PointsPerMessage
+	g.streakDay = time.Now().UTC().Format("2006-01-02")
 
 	c := defaultTracker.ensureChatLocked(chatID, userID)
 	c.messages++
 	c.points += PointsPerMessage
+}
+
+// RecordBonusPoints awards bonus Harbour Points (e.g. Word Chain milestones or Spy wins).
+func RecordBonusPoints(chatID, userID int64, displayName, username string, pts int64, countAsWin bool) {
+	if userID == 0 || pts <= 0 {
+		return
+	}
+	defaultTracker.mu.Lock()
+	defer defaultTracker.mu.Unlock()
+
+	g := defaultTracker.ensureGlobalLocked(userID, displayName, username)
+	g.points += pts
+	if countAsWin {
+		g.fishRushWins++
+	}
+	if chatID != 0 {
+		c := defaultTracker.ensureChatLocked(chatID, userID)
+		c.points += pts
+		if countAsWin {
+			c.gameWins++
+		}
+	}
+}
+
+// RecordDuelWin records a 1v1 Sea Duel victory and awards points.
+func RecordDuelWin(chatID, winnerID int64, winnerName, winnerUsername string, stake int64) {
+	if winnerID == 0 {
+		return
+	}
+	if stake <= 0 {
+		stake = 25
+	}
+	defaultTracker.mu.Lock()
+	defer defaultTracker.mu.Unlock()
+
+	g := defaultTracker.ensureGlobalLocked(winnerID, winnerName, winnerUsername)
+	g.points += stake
+	g.duelWins++
+	if chatID != 0 {
+		c := defaultTracker.ensureChatLocked(chatID, winnerID)
+		c.points += stake
+		c.duelWins++
+	}
+}
+
+type DailyResult struct {
+	Claimed       bool
+	PointsAwarded int64
+	NewStreak     int
+	BestStreak    int
+	TotalPoints   int64
+	Rank          RankInfo
+}
+
+// ClaimDaily awards the daily Harbour Tide bonus once per UTC calendar day.
+func ClaimDaily(ctx context.Context, chatID, userID int64, displayName, username string) (DailyResult, error) {
+	if userID == 0 {
+		return DailyResult{}, nil
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+
+	if db.DB == nil {
+		defaultTracker.mu.Lock()
+		defer defaultTracker.mu.Unlock()
+		g := defaultTracker.ensureGlobalLocked(userID, displayName, username)
+		if g.streakDay == today && g.dailyClaims > 0 {
+			return DailyResult{Claimed: false, NewStreak: 1, BestStreak: 1, TotalPoints: g.points, Rank: ComputeRank(g.points)}, nil
+		}
+		g.streakDay = today
+		g.dailyClaims++
+		pts := int64(20)
+		g.points += pts
+		if chatID != 0 {
+			c := defaultTracker.ensureChatLocked(chatID, userID)
+			c.points += pts
+		}
+		return DailyResult{Claimed: true, PointsAwarded: pts, NewStreak: 1, BestStreak: 1, TotalPoints: g.points, Rank: ComputeRank(g.points)}, nil
+	}
+
+	_ = FlushContext(ctx)
+	var row models.CrewGlobalStats
+	err := db.DB.WithContext(ctx).Where("user_id = ?", userID).First(&row).Error
+	if err == nil && row.LastDailyDay == today {
+		return DailyResult{
+			Claimed:     false,
+			NewStreak:   max(1, row.CurrentStreak),
+			BestStreak:  max(1, row.BestStreak),
+			TotalPoints: row.HarbourPoints,
+			Rank:        ComputeRank(row.HarbourPoints),
+		}, nil
+	}
+
+	newStreak := 1
+	if err == nil {
+		if row.LastStreakDay == today || row.LastStreakDay == yesterday || row.LastDailyDay == yesterday {
+			if row.LastDailyDay == yesterday || row.LastStreakDay == yesterday {
+				newStreak = row.CurrentStreak + 1
+			} else {
+				newStreak = max(1, row.CurrentStreak)
+			}
+		}
+	}
+	bestStreak := max(newStreak, row.BestStreak)
+	bonus := int64(15 + min(newStreak*5, 50))
+	now := time.Now().UTC()
+
+	execErr := db.DB.WithContext(ctx).Exec(`
+		INSERT INTO crew_global_stats (
+			user_id, display_name, username, harbour_points,
+			current_streak, best_streak, last_streak_day, last_daily_day, daily_claims,
+			first_seen_at, last_seen_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+		ON CONFLICT (user_id) DO UPDATE SET
+			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE crew_global_stats.display_name END,
+			username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE crew_global_stats.username END,
+			harbour_points = crew_global_stats.harbour_points + EXCLUDED.harbour_points,
+			current_streak = EXCLUDED.current_streak,
+			best_streak = GREATEST(crew_global_stats.best_streak, EXCLUDED.best_streak),
+			last_streak_day = EXCLUDED.last_streak_day,
+			last_daily_day = EXCLUDED.last_daily_day,
+			daily_claims = crew_global_stats.daily_claims + 1,
+			last_seen_at = EXCLUDED.last_seen_at
+	`, userID, displayName, username, bonus, newStreak, bestStreak, today, today, now, now).Error
+	if execErr != nil {
+		return DailyResult{}, execErr
+	}
+
+	if chatID != 0 {
+		_ = db.DB.WithContext(ctx).Exec(`
+			INSERT INTO crew_chat_stats (chat_id, user_id, harbour_points, first_seen_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (chat_id, user_id) DO UPDATE SET
+				harbour_points = crew_chat_stats.harbour_points + EXCLUDED.harbour_points,
+				last_seen_at = EXCLUDED.last_seen_at
+		`, chatID, userID, bonus, now, now).Error
+	}
+
+	totalPts := row.HarbourPoints + bonus
+	return DailyResult{
+		Claimed:       true,
+		PointsAwarded: bonus,
+		NewStreak:     newStreak,
+		BestStreak:    bestStreak,
+		TotalPoints:   totalPts,
+		Rank:          ComputeRank(totalPts),
+	}, nil
+}
+
+var (
+	kudosLimitMu sync.Mutex
+	kudosSentDay = make(map[int64]struct {
+		day   string
+		count int
+	})
+)
+
+// AwardKudos gives +10 Harbour Points & +1 Kudos to a peer (max 3 sent per user per UTC day).
+func AwardKudos(chatID, fromUserID, toUserID int64, toName, toUsername string) (ok bool, reason string) {
+	if fromUserID == 0 || toUserID == 0 || fromUserID == toUserID {
+		return false, "You can't send kudos to yourself!"
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	kudosLimitMu.Lock()
+	cur := kudosSentDay[fromUserID]
+	if cur.day != today {
+		cur.day = today
+		cur.count = 0
+	}
+	if cur.count >= 3 {
+		kudosLimitMu.Unlock()
+		return false, "You've used all 3 kudos for today — resets at 00:00 UTC!"
+	}
+	cur.count++
+	kudosSentDay[fromUserID] = cur
+	kudosLimitMu.Unlock()
+
+	defaultTracker.mu.Lock()
+	defer defaultTracker.mu.Unlock()
+	g := defaultTracker.ensureGlobalLocked(toUserID, toName, toUsername)
+	g.points += 10
+	g.kudosReceived++
+	if chatID != 0 {
+		c := defaultTracker.ensureChatLocked(chatID, toUserID)
+		c.points += 10
+		c.kudosReceived++
+	}
+	return true, ""
 }
 
 // RecordGameWin records a mini-game win (+PointsPerGameWin) both globally and in the group.
@@ -280,13 +482,15 @@ func FlushContext(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC()
+	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
 	for uid, d := range globals {
 		err := db.DB.WithContext(ctx).Exec(`
 			INSERT INTO crew_global_stats (
 				user_id, display_name, username, total_messages, harbour_points,
 				letter_tide_wins, sealword_wins, fishrush_wins, longest_word,
-				secrets_titles, secrets_rare, first_seen_at, last_seen_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				secrets_titles, secrets_rare, kudos_received, duel_wins,
+				current_streak, best_streak, last_streak_day, first_seen_at, last_seen_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? <> '' THEN 1 ELSE 0 END, CASE WHEN ? <> '' THEN 1 ELSE 0 END, ?, ?, ?)
 			ON CONFLICT (user_id) DO UPDATE SET
 				display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE crew_global_stats.display_name END,
 				username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE crew_global_stats.username END,
@@ -298,10 +502,29 @@ func FlushContext(ctx context.Context) error {
 				longest_word = CASE WHEN length(EXCLUDED.longest_word) > length(crew_global_stats.longest_word) THEN EXCLUDED.longest_word ELSE crew_global_stats.longest_word END,
 				secrets_titles = GREATEST(crew_global_stats.secrets_titles, EXCLUDED.secrets_titles),
 				secrets_rare = GREATEST(crew_global_stats.secrets_rare, EXCLUDED.secrets_rare),
+				kudos_received = crew_global_stats.kudos_received + EXCLUDED.kudos_received,
+				duel_wins = crew_global_stats.duel_wins + EXCLUDED.duel_wins,
+				current_streak = CASE
+					WHEN EXCLUDED.last_streak_day = '' THEN crew_global_stats.current_streak
+					WHEN crew_global_stats.last_streak_day = EXCLUDED.last_streak_day THEN GREATEST(1, crew_global_stats.current_streak)
+					WHEN crew_global_stats.last_streak_day = ? THEN crew_global_stats.current_streak + 1
+					ELSE 1
+				END,
+				best_streak = GREATEST(
+					crew_global_stats.best_streak,
+					CASE
+						WHEN EXCLUDED.last_streak_day = '' THEN crew_global_stats.current_streak
+						WHEN crew_global_stats.last_streak_day = EXCLUDED.last_streak_day THEN GREATEST(1, crew_global_stats.current_streak)
+						WHEN crew_global_stats.last_streak_day = ? THEN crew_global_stats.current_streak + 1
+						ELSE 1
+					END
+				),
+				last_streak_day = CASE WHEN EXCLUDED.last_streak_day <> '' THEN EXCLUDED.last_streak_day ELSE crew_global_stats.last_streak_day END,
 				last_seen_at = EXCLUDED.last_seen_at
 		`, uid, d.displayName, d.username, d.messages, d.points,
 			d.letterTideWins, d.sealWordWins, d.fishRushWins, d.longestWord,
-			d.secretsTitles, d.secretsRare, now, now).Error
+			d.secretsTitles, d.secretsRare, d.kudosReceived, d.duelWins,
+			d.streakDay, d.streakDay, d.streakDay, now, now, yesterday, yesterday).Error
 		if err != nil {
 			log.Debugf("[Crew] Failed to flush global stats for user %d: %v", uid, err)
 		}
@@ -310,14 +533,16 @@ func FlushContext(ctx context.Context) error {
 	for key, d := range chatsMap {
 		err := db.DB.WithContext(ctx).Exec(`
 			INSERT INTO crew_chat_stats (
-				chat_id, user_id, messages, harbour_points, game_wins, first_seen_at, last_seen_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?)
+				chat_id, user_id, messages, harbour_points, game_wins, kudos_received, duel_wins, first_seen_at, last_seen_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (chat_id, user_id) DO UPDATE SET
 				messages = crew_chat_stats.messages + EXCLUDED.messages,
 				harbour_points = crew_chat_stats.harbour_points + EXCLUDED.harbour_points,
 				game_wins = crew_chat_stats.game_wins + EXCLUDED.game_wins,
+				kudos_received = crew_chat_stats.kudos_received + EXCLUDED.kudos_received,
+				duel_wins = crew_chat_stats.duel_wins + EXCLUDED.duel_wins,
 				last_seen_at = EXCLUDED.last_seen_at
-		`, key.chatID, key.userID, d.messages, d.points, d.gameWins, now, now).Error
+		`, key.chatID, key.userID, d.messages, d.points, d.gameWins, d.kudosReceived, d.duelWins, now, now).Error
 		if err != nil {
 			log.Debugf("[Crew] Failed to flush chat stats (%d, %d): %v", key.chatID, key.userID, err)
 		}
@@ -355,6 +580,11 @@ func GetPassportData(ctx context.Context, chatID, userID int64, fallbackName, fa
 			res.LongestWord = gRow.LongestWord
 			res.SecretsTitles = gRow.SecretsTitles
 			res.SecretsRare = gRow.SecretsRare
+			res.CurrentStreak = gRow.CurrentStreak
+			res.BestStreak = gRow.BestStreak
+			res.KudosReceived = gRow.KudosReceived
+			res.DuelWins = gRow.DuelWins
+			res.DailyClaims = gRow.DailyClaims
 		}
 
 		var activeCount int64
@@ -366,6 +596,8 @@ func GetPassportData(ctx context.Context, chatID, userID int64, fallbackName, fa
 			res.ChatMessages = cRow.Messages
 			res.ChatPoints = cRow.HarbourPoints
 			res.ChatWins = cRow.GameWins
+			res.ChatKudos = cRow.KudosReceived
+			res.ChatDuelWins = cRow.DuelWins
 		}
 
 		var totalInChat int64
@@ -395,11 +627,20 @@ func GetPassportData(ctx context.Context, chatID, userID int64, fallbackName, fa
 			res.LongestWord = g.longestWord
 			res.SecretsTitles = g.secretsTitles
 			res.SecretsRare = g.secretsRare
+			res.KudosReceived = g.kudosReceived
+			res.DuelWins = g.duelWins
+			res.DailyClaims = g.dailyClaims
+			if g.streakDay != "" {
+				res.CurrentStreak = 1
+				res.BestStreak = 1
+			}
 		}
 		if c, ok := defaultTracker.pendingChat[chatUserKey{chatID: chatID, userID: userID}]; ok {
 			res.ChatMessages = c.messages
 			res.ChatPoints = c.points
 			res.ChatWins = c.gameWins
+			res.ChatKudos = c.kudosReceived
+			res.ChatDuelWins = c.duelWins
 			res.ActiveGroups = 1
 		}
 		defaultTracker.mu.Unlock()

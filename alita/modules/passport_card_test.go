@@ -30,6 +30,13 @@ func TestRenderPassportPNG(t *testing.T) {
 		LongestWord:    "SHARKBITE",
 		SecretsTitles:  6,
 		SecretsRare:    2,
+		CurrentStreak:  5,
+		BestStreak:     12,
+		KudosReceived:  24,
+		ChatKudos:      8,
+		DuelWins:       9,
+		ChatDuelWins:   4,
+		DailyClaims:    14,
 		Rank:           crew.ComputeRank(3500),
 	}
 

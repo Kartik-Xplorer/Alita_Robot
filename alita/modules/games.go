@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"math/rand/v2"
@@ -17,6 +18,7 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/divkix/Alita_Robot/alita/config"
 	"github.com/divkix/Alita_Robot/alita/db/crew"
 	"github.com/divkix/Alita_Robot/alita/utils/chat_status"
 	"github.com/divkix/Alita_Robot/alita/utils/extraction"
@@ -137,6 +139,7 @@ func LoadGames(dispatcher *ext.Dispatcher) {
 	dispatcher.AddHandler(handlers.NewCommand("sealword", gamesModule.cmdSealWord))
 	dispatcher.AddHandler(handlers.NewCommand("fishrush", gamesModule.cmdFishRush))
 	dispatcher.AddHandler(handlers.NewCommand("endgame", gamesModule.cmdEndGame))
+	dispatcher.AddHandler(handlers.NewCommand("inspect", gamesModule.cmdInspect))
 
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_lt"), gamesModule.cbLetterTide))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_sw"), gamesModule.cbSealWord))
@@ -1281,6 +1284,10 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	defaultGames.mu.Unlock()
 
+	if stopSocialGames(chat.Id, user.Id, isAdmin) {
+		stopped = true
+	}
+
 	if stopped {
 		if revealedTarget != "" {
 			_, _ = msg.Reply(b, fmt.Sprintf("⚓ Active game ended! The SealWord answer was: <code>%s</code>", revealedTarget), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
@@ -1290,6 +1297,42 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 	} else {
 		_, _ = msg.Reply(b, "🐟 No active game you can end right now.", nil)
 	}
+	return ext.EndGroups
+}
+
+func (moduleStruct) cmdInspect(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	if config.AppConfig == nil || ctx.EffectiveUser.Id != config.AppConfig.OwnerId {
+		return ext.EndGroups
+	}
+	msg := ctx.EffectiveMessage
+	target := msg.ReplyToMessage
+	if target == nil {
+		target = msg
+	}
+	payload := struct {
+		Text        string                 `json:"text"`
+		Entities    []gotgbot.MessageEntity `json:"entities"`
+		Caption     string                 `json:"caption,omitempty"`
+		CapEntities []gotgbot.MessageEntity `json:"caption_entities,omitempty"`
+	}{
+		Text:        target.Text,
+		Entities:    target.Entities,
+		Caption:     target.Caption,
+		CapEntities: target.CaptionEntities,
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		_, _ = msg.Reply(b, fmt.Sprintf("Failed to marshal: %v", err), nil)
+		return ext.EndGroups
+	}
+	out := string(raw)
+	if len(out) > 3800 {
+		out = out[:3800] + "\n... (truncated)"
+	}
+	_, _ = msg.Reply(b, "<pre><code>"+html.EscapeString(out)+"</code></pre>", &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 	return ext.EndGroups
 }
 

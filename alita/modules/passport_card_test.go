@@ -46,7 +46,7 @@ func TestRenderPassportPNG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("png.Decode() error = %v", err)
 	}
-	if img.Bounds().Dx() != 1200 || img.Bounds().Dy() != 480 {
+	if img.Bounds().Dx() != 1200 || img.Bounds().Dy() != 396 {
 		t.Fatalf("unexpected dimensions: %dx%d", img.Bounds().Dx(), img.Bounds().Dy())
 	}
 }

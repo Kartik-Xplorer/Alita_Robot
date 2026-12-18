@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 
 	"github.com/divkix/Alita_Robot/alita/db/crew"
@@ -392,12 +393,54 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes-1]) + "…"
 }
 
+func sanitizeRenderText(f *opentype.Font, s, fallback string) string {
+	if f == nil {
+		if strings.TrimSpace(s) == "" {
+			return fallback
+		}
+		return strings.TrimSpace(s)
+	}
+	var buf sfnt.Buffer
+	var out strings.Builder
+	prevSpace := false
+	for _, r := range s {
+		if r == '\uFE0F' || r == '\uFE0E' || r == '\u200D' {
+			continue
+		}
+		if r == ' ' || r == '\t' || r == '\n' {
+			if out.Len() > 0 && !prevSpace {
+				out.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		idx, err := f.GlyphIndex(&buf, r)
+		if err != nil || idx == 0 {
+			continue
+		}
+		out.WriteRune(r)
+		prevSpace = false
+	}
+	cleaned := strings.TrimSpace(out.String())
+	if cleaned == "" {
+		return fallback
+	}
+	return cleaned
+}
+
+func pluralGroupLabel(n int) string {
+	if n == 1 {
+		return "1 group"
+	}
+	return fmt.Sprintf("%d groups", n)
+}
+
 func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 	if err := ensureFonts(); err != nil {
 		return nil, err
 	}
 
-	const W, H = 1200, 480
+	const W, H = 1200, 396
 	img := drawOceanCanvas(W, H,
 		color.NRGBA{14, 165, 233, 255}, // #0ea5e9
 		color.NRGBA{2, 132, 199, 255},  // #0284c7
@@ -405,13 +448,13 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 	)
 
 	// Faces (Inter Regular, SemiBold, Bold)
-	fHero := newFace(fontBold, 66)
-	fTitle := newFace(fontBold, 34)
-	fSub := newFace(fontSemiBold, 21)
-	fNum := newFace(fontBold, 27)
-	fSmall := newFace(fontRegular, 18)
+	fHero := newFace(fontBold, 62)
+	fTitle := newFace(fontBold, 32)
+	fSub := newFace(fontSemiBold, 20)
+	fNum := newFace(fontBold, 26)
+	fSmall := newFace(fontRegular, 17)
 	fChip := newFace(fontSemiBold, 16)
-	fMono := newFace(fontSemiBold, 18)
+	fMono := newFace(fontSemiBold, 17)
 	defer func() {
 		for _, f := range []font.Face{fHero, fTitle, fSub, fNum, fSmall, fChip, fMono} {
 			if f != nil {
@@ -421,138 +464,141 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 	}()
 
 	// Left Speedometer Gauge (clearly displays Group Rank!)
-	const cx, cy, r = 235.0, 240.0, 128.0
-	const startDeg, totalDeg = 160.0, 220.0
-	pct := float64(in.Stats.Rank.ProgressPct) / 100.0
-	if pct < 0.06 {
-		pct = 0.06
+	const cx, cy, r = 224.0, 176.0, 110.0
+	const startDeg, totalDeg = 155.0, 230.0
+	rawPct := float64(in.Stats.Rank.ProgressPct) / 100.0
+	pct := rawPct
+	if pct < 0.05 {
+		pct = 0.05
 	}
 	endDeg := startDeg + totalDeg*pct
 
-	drawArc(img, cx, cy, r+22, 2.5, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 95}, color.NRGBA{255, 255, 255, 95})
-	drawArc(img, cx, cy, r, 34, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 45})
-	drawArc(img, cx, cy, r, 34, startDeg, endDeg, color.NRGBA{224, 242, 254, 150}, color.NRGBA{255, 255, 255, 245})
+	drawArc(img, cx, cy, r+20, 2.5, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 95}, color.NRGBA{255, 255, 255, 95})
+	drawArc(img, cx, cy, r, 32, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 45})
+	drawArc(img, cx, cy, r, 32, startDeg, endDeg, color.NRGBA{224, 242, 254, 150}, color.NRGBA{255, 255, 255, 245})
 
 	// Gauge Ticks
 	for i := 0; i <= 14; i++ {
 		deg := (startDeg + totalDeg*float64(i)/14.0) * math.Pi / 180.0
-		x1 := cx + (r-15)*math.Cos(deg)
-		y1 := cy + (r-15)*math.Sin(deg)
-		x2 := cx + (r-5)*math.Cos(deg)
-		y2 := cy + (r-5)*math.Sin(deg)
-		drawLine(img, x1, y1, x2, y2, 2.2, color.NRGBA{255, 255, 255, 130})
+		x1 := cx + (r-14)*math.Cos(deg)
+		y1 := cy + (r-14)*math.Sin(deg)
+		x2 := cx + (r-4)*math.Cos(deg)
+		y2 := cy + (r-4)*math.Sin(deg)
+		drawLine(img, x1, y1, x2, y2, 2.0, color.NRGBA{255, 255, 255, 130})
 	}
-	// Sparkles inside filled arc
-	for i := 0; i < 16; i++ {
-		deg := (startDeg + totalDeg*pct*(0.2+float64(i)/16.0*0.75)) * math.Pi / 180.0
-		rad := r + float64((i*5)%17-8)
-		drawCircleFilled(img, cx+rad*math.Cos(deg), cy+rad*math.Sin(deg), 2.2, color.NRGBA{255, 255, 255, 210})
+	// Proportional sparkles only when arc is long enough not to crowd the needle
+	if numSparkles := int(rawPct * 14); numSparkles >= 2 {
+		for i := 0; i < numSparkles; i++ {
+			deg := (startDeg + totalDeg*pct*(0.15+float64(i)/float64(numSparkles)*0.72)) * math.Pi / 180.0
+			rad := r + float64((i*5)%15-7)
+			drawCircleFilled(img, cx+rad*math.Cos(deg), cy+rad*math.Sin(deg), 2.0, color.NRGBA{255, 255, 255, 200})
+		}
 	}
 	// Needle
 	nRad := endDeg * math.Pi / 180.0
-	drawLine(img, cx+(r-20)*math.Cos(nRad), cy+(r-20)*math.Sin(nRad), cx+(r+20)*math.Cos(nRad), cy+(r+20)*math.Sin(nRad), 4.5, color.NRGBA{255, 255, 255, 255})
+	drawLine(img, cx+(r-18)*math.Cos(nRad), cy+(r-18)*math.Sin(nRad), cx+(r+18)*math.Cos(nRad), cy+(r+18)*math.Sin(nRad), 4.0, color.NRGBA{255, 255, 255, 255})
 
 	rankText := fmt.Sprintf("#%d", in.Stats.GroupRank)
 	ofText := fmt.Sprintf("OF %d IN GROUP", max(1, in.Stats.GroupTotal))
 	drawCenteredText(img, fHero, int(cx), int(cy)-2, rankText, color.NRGBA{255, 255, 255, 255})
-	drawCenteredText(img, fSmall, int(cx), int(cy)+32, ofText, color.NRGBA{224, 242, 254, 235})
+	drawCenteredText(img, fSmall, int(cx), int(cy)+30, ofText, color.NRGBA{224, 242, 254, 235})
 
-	// Right Identity Zone (x=475..1145)
+	// Right Identity Zone (x=456..1148)
+	cleanName := sanitizeRenderText(fontBold, in.Stats.DisplayName, "Sailor")
+	cleanGroup := sanitizeRenderText(fontSemiBold, in.GroupTitle, "This Harbour")
+
 	firstLetter := "S"
-	if rns := []rune(in.Stats.DisplayName); len(rns) > 0 {
+	if rns := []rune(cleanName); len(rns) > 0 {
 		firstLetter = string(rns[0])
 	}
-	drawAvatarCircle(img, 515, 86, 40, in.AvatarBytes, firstLetter, fTitle)
+	drawAvatarCircle(img, 494, 78, 38, in.AvatarBytes, firstLetter, fTitle)
 
-	nameStr := truncateRunes(in.Stats.DisplayName, 20)
-	drawText(img, fTitle, 575, 80, nameStr, color.NRGBA{255, 255, 255, 255})
+	nameStr := truncateRunes(cleanName, 20)
+	drawText(img, fTitle, 550, 72, nameStr, color.NRGBA{255, 255, 255, 255})
 
-	subStr := truncateRunes(in.GroupTitle, 28)
+	subStr := truncateRunes(cleanGroup, 28)
 	if in.Stats.Username != "" {
-		subStr = fmt.Sprintf("@%s · %s", in.Stats.Username, subStr)
+		subStr = fmt.Sprintf("@%s · %s", sanitizeRenderText(fontSemiBold, in.Stats.Username, ""), subStr)
 	}
-	drawText(img, fMono, 575, 110, subStr, color.NRGBA{224, 242, 254, 220})
+	drawText(img, fMono, 550, 102, subStr, color.NRGBA{224, 242, 254, 220})
 
 	// Warning Shield Pill (Top Right)
 	warnPillText := fmt.Sprintf("%d/%d Warn", in.WarnCount, max(1, in.MaxWarns))
-	drawRoundedGlassPanel(img, 995, 58, 150, 38, 19,
+	drawRoundedGlassPanel(img, 998, 52, 150, 38, 19,
 		color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 28}, color.NRGBA{255, 255, 255, 85})
-	drawCircleFilled(img, 1020, 77, 5, color.NRGBA{167, 243, 208, 255})
-	drawText(img, fChip, 1035, 83, warnPillText, color.NRGBA{255, 255, 255, 255})
+	drawCircleFilled(img, 1023, 71, 5, color.NRGBA{167, 243, 208, 255})
+	drawText(img, fChip, 1038, 77, warnPillText, color.NRGBA{255, 255, 255, 255})
 
 	// Global vs Local Split Story
-	globalText := fmt.Sprintf("%s global · %d groups", formatCompactNum(in.Stats.GlobalMessages), max(1, in.Stats.ActiveGroups))
 	localText := fmt.Sprintf("%s this chat", formatCompactNum(in.Stats.ChatMessages))
-	drawText(img, fNum, 475, 182, formatCompactNum(in.Stats.GlobalMessages), color.NRGBA{255, 255, 255, 255})
+	drawText(img, fNum, 456, 170, formatCompactNum(in.Stats.GlobalMessages), color.NRGBA{255, 255, 255, 255})
 	wGlob := measureTextWidth(fNum, formatCompactNum(in.Stats.GlobalMessages))
-	drawText(img, fSmall, 475+wGlob+10, 182, fmt.Sprintf("global · %d groups", max(1, in.Stats.ActiveGroups)), color.NRGBA{224, 242, 254, 225})
+	drawText(img, fSmall, 456+wGlob+10, 170, fmt.Sprintf("global · %s", pluralGroupLabel(max(1, in.Stats.ActiveGroups))), color.NRGBA{224, 242, 254, 225})
 
-	_ = globalText
 	wLoc := measureTextWidth(fSmall, localText)
-	drawText(img, fSmall, 1145-wLoc, 182, localText, color.NRGBA{255, 255, 255, 245})
+	drawText(img, fSmall, 1148-wLoc, 170, localText, color.NRGBA{255, 255, 255, 245})
 
 	// Two-tone Split Capsule Bar
-	barX, barY, barW, barH := 475.0, 202.0, 670.0, 16.0
+	barX, barY, barW, barH := 456.0, 190.0, 692.0, 16.0
 	drawRoundedGlassPanel(img, barX, barY, barW, barH, 8,
 		color.NRGBA{255, 255, 255, 55}, color.NRGBA{255, 255, 255, 40}, color.NRGBA{255, 255, 255, 80})
-	localShare := 0.25
 	if in.Stats.GlobalMessages > 0 {
-		localShare = float64(in.Stats.ChatMessages) / float64(in.Stats.GlobalMessages)
+		localShare := float64(in.Stats.ChatMessages) / float64(in.Stats.GlobalMessages)
 		if localShare < 0.08 {
 			localShare = 0.08
 		}
 		if localShare > 0.92 {
 			localShare = 0.92
 		}
+		otherW := (barW - 6) * (1.0 - localShare)
+		localW := (barW - 6) * localShare
+		drawRoundedGlassPanel(img, barX+3, barY+3, otherW, barH-6, 5,
+			color.NRGBA{255, 255, 255, 235}, color.NRGBA{224, 242, 254, 220}, color.NRGBA{255, 255, 255, 0})
+		drawRoundedGlassPanel(img, barX+3+otherW+2, barY+3, localW-2, barH-6, 5,
+			color.NRGBA{125, 211, 252, 255}, color.NRGBA{56, 189, 248, 255}, color.NRGBA{255, 255, 255, 0})
 	}
-	otherW := (barW - 6) * (1.0 - localShare)
-	localW := (barW - 6) * localShare
-	drawRoundedGlassPanel(img, barX+3, barY+3, otherW, barH-6, 5,
-		color.NRGBA{255, 255, 255, 235}, color.NRGBA{224, 242, 254, 220}, color.NRGBA{255, 255, 255, 0})
-	drawRoundedGlassPanel(img, barX+3+otherW+2, barY+3, localW-2, barH-6, 5,
-		color.NRGBA{125, 211, 252, 255}, color.NRGBA{56, 189, 248, 255}, color.NRGBA{255, 255, 255, 0})
 
-	// 3 Clean Frosted Achievement Chips
+	// 3 Clean Equal-Width Frosted Achievement Pills aligned flush across right column (456..1148)
 	winsChip := fmt.Sprintf("%d Wins (%d here)", in.Stats.GlobalWins, in.Stats.ChatWins)
 	wordChip := "Best: —"
 	if in.Stats.LongestWord != "" {
-		wordChip = "Best: " + truncateRunes(in.Stats.LongestWord, 12)
+		wordChip = "Best: " + truncateRunes(sanitizeRenderText(fontSemiBold, in.Stats.LongestWord, ""), 12)
 	}
 	secretsChip := fmt.Sprintf("%d Titles · %d Rare", in.Stats.SecretsTitles, in.Stats.SecretsRare)
 
 	chips := []string{winsChip, wordChip, secretsChip}
-	chipX := 475.0
+	const chipW, chipGap = 220.0, 16.0
+	chipX := 456.0
 	for _, label := range chips {
-		cw := float64(measureTextWidth(fChip, label)) + 40
-		drawRoundedGlassPanel(img, chipX, 246, cw, 40, 20,
+		drawRoundedGlassPanel(img, chipX, 236, chipW, 44, 22,
 			color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 26}, color.NRGBA{255, 255, 255, 80})
-		drawText(img, fChip, int(chipX)+20, 272, label, color.NRGBA{255, 255, 255, 255})
-		chipX += cw + 14
+		drawCenteredText(img, fChip, int(chipX+chipW/2), 264, label, color.NRGBA{255, 255, 255, 255})
+		chipX += chipW + chipGap
 	}
 
 	// Bottom Milky Frosted Ribbon
-	drawRoundedGlassPanel(img, 0, 392, float64(W), 88, 0,
+	drawRoundedGlassPanel(img, 0, 318, float64(W), 78, 0,
 		color.NRGBA{255, 255, 255, 58}, color.NRGBA{255, 255, 255, 32}, color.NRGBA{255, 255, 255, 95})
 
 	rankLabel := fmt.Sprintf("%s · LVL %d", in.Stats.Rank.Title, in.Stats.Rank.Level)
-	drawText(img, fSub, 44, 444, rankLabel, color.NRGBA{255, 255, 255, 255})
+	drawText(img, fSub, 44, 364, rankLabel, color.NRGBA{255, 255, 255, 255})
 
 	nextLabel := fmt.Sprintf("%d%% -> %s", in.Stats.Rank.ProgressPct, in.Stats.Rank.NextTitle)
 	if in.Stats.Rank.MaxRank {
 		nextLabel = "100% · Max Rank"
 	}
 	nextW := measureTextWidth(fMono, nextLabel)
-	drawText(img, fMono, W-44-nextW, 443, nextLabel, color.NRGBA{255, 255, 255, 240})
+	drawText(img, fMono, W-44-nextW, 363, nextLabel, color.NRGBA{255, 255, 255, 240})
 
 	// Hatched XP Bar inside ribbon
 	xpX := 44 + measureTextWidth(fSub, rankLabel) + 28
 	xpEnd := W - 44 - nextW - 28
 	if xpEnd-xpX > 120 {
 		xpW := float64(xpEnd - xpX)
-		drawRoundedGlassPanel(img, float64(xpX), 430, xpW, 14, 7,
+		drawRoundedGlassPanel(img, float64(xpX), 350, xpW, 14, 7,
 			color.NRGBA{255, 255, 255, 40}, color.NRGBA{255, 255, 255, 25}, color.NRGBA{255, 255, 255, 70})
 		fillW := math.Max(14, xpW*float64(in.Stats.Rank.ProgressPct)/100.0)
-		drawRoundedGlassPanel(img, float64(xpX), 430, fillW, 14, 7,
+		drawRoundedGlassPanel(img, float64(xpX), 350, fillW, 14, 7,
 			color.NRGBA{255, 255, 255, 245}, color.NRGBA{224, 242, 254, 235}, color.NRGBA{255, 255, 255, 0})
 	}
 
@@ -592,12 +638,13 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 	drawRoundedGlassPanel(img, 36, 36, 400, 468, 28,
 		color.NRGBA{56, 189, 248, 120}, color.NRGBA{2, 132, 199, 95}, color.NRGBA{255, 255, 255, 90})
 	drawText(img, fHead, 66, 86, "CREWBOARD", color.NRGBA{255, 255, 255, 255})
-	drawText(img, fSmall, 66, 114, truncateRunes(groupTitle, 26), color.NRGBA{224, 242, 254, 215})
+	drawText(img, fSmall, 66, 114, truncateRunes(sanitizeRenderText(fontRegular, groupTitle, "This Harbour"), 26), color.NRGBA{224, 242, 254, 215})
 
 	if len(entries) > 0 {
 		top := entries[0]
+		topName := sanitizeRenderText(fontBold, top.DisplayName, "Sailor")
 		firstChar := "S"
-		if rns := []rune(top.DisplayName); len(rns) > 0 {
+		if rns := []rune(topName); len(rns) > 0 {
 			firstChar = string(rns[0])
 		}
 		var topAvatar []byte
@@ -607,7 +654,7 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		drawAvatarCircle(img, 108, 212, 42, topAvatar, firstChar, fHead)
 
 		drawText(img, fSemi, 170, 196, "RANK #01 · TOP SAILOR", color.NRGBA{186, 230, 253, 245})
-		drawText(img, fTitle, 170, 234, truncateRunes(top.DisplayName, 14), color.NRGBA{255, 255, 255, 255})
+		drawText(img, fTitle, 170, 234, truncateRunes(topName, 14), color.NRGBA{255, 255, 255, 255})
 		drawText(img, fSemi, 66, 304, fmt.Sprintf("%s pts  ·  %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{224, 242, 254, 245})
 		drawText(img, fSmall, 66, 336, top.RankTitle, color.NRGBA{255, 255, 255, 220})
 
@@ -633,8 +680,9 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 			color.NRGBA{255, 255, 255, 36}, color.NRGBA{255, 255, 255, 16}, color.NRGBA{255, 255, 255, 58})
 		drawText(img, fSemi, 490, ry+30, fmt.Sprintf("%02d", e.Position), color.NRGBA{186, 230, 253, 255})
 
+		rowName := sanitizeRenderText(fontSemiBold, e.DisplayName, "Sailor")
 		letter := "S"
-		if rns := []rune(e.DisplayName); len(rns) > 0 {
+		if rns := []rune(rowName); len(rns) > 0 {
 			letter = string(rns[0])
 		}
 		var rowAvatar []byte
@@ -643,7 +691,7 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		}
 		drawAvatarCircle(img, 542, ry+24, 16, rowAvatar, letter, fSemi)
 
-		drawText(img, fRow, 574, ry+31, truncateRunes(e.DisplayName, 18), color.NRGBA{255, 255, 255, 255})
+		drawText(img, fRow, 574, ry+31, truncateRunes(rowName, 18), color.NRGBA{255, 255, 255, 255})
 
 		msgsStr := formatCompactNum(e.Messages)
 		ptsStr := formatCommaInt(e.Points)

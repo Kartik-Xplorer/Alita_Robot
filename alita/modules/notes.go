@@ -120,7 +120,16 @@ func (m moduleStruct) addNote(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	noteWord = strings.ToLower(noteWord)
 
+	if adminOnly && !chat_status.RequireUserAdmin(b, ctx, chat, user.Id) {
+		_, _ = msg.Reply(b, tr.String("chat_status_user_admin_cmd_error"), formatting.Shtml())
+		return ext.EndGroups
+	}
+
 	if notes.DoesNoteExists(chat.Id, noteWord) {
+		if existing := notes.GetNote(chat.Id, noteWord); existing != nil && existing.AdminOnly && !chat_status.RequireUserAdmin(b, ctx, chat, user.Id) {
+			_, _ = msg.Reply(b, tr.String("notes_admin_only"), formatting.Shtml())
+			return ext.EndGroups
+		}
 		token, tokenErr := newOverwriteToken()
 		if tokenErr != nil {
 			log.Errorf("[Notes] Failed to generate overwrite token: %v", tokenErr)
@@ -425,7 +434,7 @@ func (m moduleStruct) noteOverWriteHandler(b *gotgbot.Bot, ctx *ext.Context) err
 		log.WithField("data", query.Data).Warn("Invalid note overwrite callback data format")
 		return ext.EndGroups
 	}
-	chatID, ok := overwriteGroup(b, ctx, noteOverwriteCacheKey(token), user.Id)
+	chatID, ok := overwriteNoteGroup(b, ctx, noteOverwriteCacheKey(token), user.Id)
 	if !ok {
 		return ext.EndGroups
 	}
@@ -821,7 +830,7 @@ func LoadNotes(dispatcher *ext.Dispatcher) {
 	helpers.WrapCommand(dispatcher, helpers.CommandDescriptor{
 		Name:           "save",
 		Aliases:        []string{"addnote"},
-		RequiredChecks: []helpers.Check{helpers.RequireConnectedAdmin(helpers.BotAdminRequired), helpers.CanUserChangeInfo()},
+		RequiredChecks: []helpers.Check{helpers.RequireConnectedMember(helpers.BotAdminNotRequired)},
 	}, pipelineHandler(notesModule.addNote))
 	helpers.WrapCommand(dispatcher, helpers.CommandDescriptor{
 		Name:    "clear",
@@ -839,7 +848,7 @@ func LoadNotes(dispatcher *ext.Dispatcher) {
 		Aliases:        []string{"saved"},
 		PMGroupArg:     helpers.PMGroupArgNone,
 		Disableable:    true,
-		RequiredChecks: []helpers.Check{helpers.RequireConnectedMember(helpers.BotAdminRequired)},
+		RequiredChecks: []helpers.Check{helpers.RequireConnectedMember(helpers.BotAdminNotRequired)},
 	}, pipelineHandler(notesModule.notesList))
 	helpers.WrapCommand(dispatcher, helpers.CommandDescriptor{
 		Name:           "clearall",

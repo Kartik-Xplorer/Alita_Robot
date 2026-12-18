@@ -80,6 +80,70 @@ var sealWordTargets = []string{
 	"would", "wound", "write", "wrong", "wrote", "yield", "young", "youth",
 }
 
+// sealWordTargets4 holds curated 4-letter target words for /sealword 4.
+var sealWordTargets4 = []string{
+	"seal", "wave", "tide", "reef", "crab", "fish", "boat", "sail",
+	"ship", "dock", "port", "cove", "gulf", "kelp", "buoy", "helm",
+	"hull", "mast", "deck", "surf", "swim", "dive", "sand", "salt",
+	"clam", "orca", "pike", "bass", "tuna", "carp", "gull", "tern",
+	"foam", "mist", "wind", "gale", "calm", "deep", "blue", "aqua",
+	"crew", "mate", "knot", "rope", "star", "moon", "land", "back",
+	"last", "love", "life", "hope", "time", "fast", "flow", "glow",
+	"cool", "warm", "pure", "true", "safe", "home", "play", "game",
+	"word", "mind", "luck", "gold", "jade", "ruby", "lake", "pond",
+}
+
+// sealWordTargets6 holds curated 6-letter target words for /sealword 6.
+var sealWordTargets6 = []string{
+	"anchor", "harbor", "island", "lagoon", "marina", "marine", "oceans", "paddle",
+	"pirate", "sailor", "salmon", "shrimp", "splash", "stream", "vessel", "voyage",
+	"walrus", "whales", "turtle", "sponge", "prawns", "oyster", "mussel", "kraken",
+	"beacon", "breeze", "bridge", "canyon", "castle", "circle", "clouds", "course",
+	"cruise", "dragon", "energy", "escape", "falcon", "forest", "friend", "future",
+	"galaxy", "garden", "gentle", "golden", "hunter", "impact", "jacket", "jungle",
+	"knight", "launch", "legend", "lights", "market", "master", "memory", "meteor",
+	"mirror", "moment", "motion", "native", "nature", "nectar", "orange", "oxygen",
+	"palace", "planet", "player", "pocket", "portal", "profit", "puzzle", "quartz",
+	"radius", "rescue", "reward", "rhythm", "rocket", "runner", "safety", "school",
+	"screen", "search", "season", "secret", "shadow", "shield", "signal", "silver",
+	"simple", "spirit", "spring", "square", "stable", "statue", "status", "storms",
+	"strand", "strong", "summer", "sunset", "supply", "switch", "symbol", "system",
+	"talent", "target", "temple", "throne", "ticket", "timber", "travel", "unique",
+	"valley", "vision", "wealth", "weapon", "winter", "wisdom", "wonder", "zenith",
+}
+
+// sealWordTargets7 holds curated 7-letter target words for /sealword 7.
+var sealWordTargets7 = []string{
+	"dolphin", "lobster", "octopus", "penguin", "seagull", "seaweed", "compass", "captain",
+	"cruiser", "current", "harpoon", "iceberg", "mermaid", "monsoon", "pelican", "sailing",
+	"shallow", "seaside", "snorkel", "surface", "tsunami", "typhoon", "abyssal", "anchors",
+	"aquatic", "coastal", "estuary", "fishing", "harbors", "islands", "lagoons", "mariner",
+	"narrows", "oysters", "pirates", "sailors", "sandbar", "seabird", "seafood", "seawall",
+	"surfing", "trawler", "voyager", "whaling", "amazing", "balance", "battery", "blanket",
+	"bravery", "brother", "builder", "capture", "chapter", "charity", "climate", "comfort",
+	"courage", "crystal", "curious", "diamond", "digital", "dynamic", "eclipse", "element",
+	"emerald", "evening", "explore", "fantasy", "feather", "fortune", "freedom", "gallery",
+	"gateway", "glacier", "gravity", "harmony", "horizon", "journey", "justice", "kingdom",
+	"lantern", "liberty", "machine", "miracle", "mission", "mystery", "natural", "network",
+	"package", "partner", "passage", "pattern", "perfect", "phoenix", "pioneer", "popular",
+	"promise", "protect", "rainbow", "resolve", "shelter",
+}
+
+func pickSealWordTarget(length int, randIntN func(int) int) string {
+	var list []string
+	switch length {
+	case 4:
+		list = sealWordTargets4
+	case 6:
+		list = sealWordTargets6
+	case 7:
+		list = sealWordTargets7
+	default:
+		list = sealWordTargets
+	}
+	return list[randIntN(len(list))]
+}
+
 var (
 	validWordsOnce sync.Once
 	validWordsMap  map[string]struct{}
@@ -88,8 +152,10 @@ var (
 func getValidWordsMap() map[string]struct{} {
 	validWordsOnce.Do(func() {
 		m := make(map[string]struct{}, 175000)
-		for _, w := range sealWordTargets {
-			m[w] = struct{}{}
+		for _, list := range [][]string{sealWordTargets4, sealWordTargets, sealWordTargets6, sealWordTargets7} {
+			for _, w := range list {
+				m[w] = struct{}{}
+			}
 		}
 		if gr, err := gzip.NewReader(bytes.NewReader(compressedWordsGZ)); err == nil {
 			scanner := bufio.NewScanner(gr)

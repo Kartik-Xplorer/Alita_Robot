@@ -10,12 +10,22 @@ import (
 func TestWordlist_SealWordTargetsAreValid5Letters(t *testing.T) {
 	t.Parallel()
 
-	for _, w := range sealWordTargets {
-		if len(w) != 5 {
-			t.Fatalf("sealWordTargets entry %q has length %d, want 5", w, len(w))
-		}
-		if !isValidEnglishWord(w) {
-			t.Fatalf("sealWordTargets entry %q not in validWordsMap", w)
+	for _, list := range []struct {
+		len   int
+		words []string
+	}{
+		{4, sealWordTargets4},
+		{5, sealWordTargets},
+		{6, sealWordTargets6},
+		{7, sealWordTargets7},
+	} {
+		for _, w := range list.words {
+			if len(w) != list.len {
+				t.Fatalf("target %q has length %d, want %d", w, len(w), list.len)
+			}
+			if !isValidEnglishWord(w) {
+				t.Fatalf("target %q not in validWordsMap", w)
+			}
 		}
 	}
 	for _, extra := range []string{"clips", "seals", "whales", "dolphins", "splashing"} {
@@ -119,19 +129,23 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 		t.Fatalf("expected Alice to solve solo SealWord in 8 guesses, got handled=%v done=%q", handled, doneMsg)
 	}
 
-	// Give up reveals the secret word.
+	// 4-letter mode + PNG rendering + Give up reveals the secret word.
 	m.sealWords[-1004] = &sealWordGame{
 		chatID:    -1004,
 		hostID:    10,
 		messageID: 55,
 		mode:      swSolo,
+		wordLen:   4,
 		allowed:   map[int64]string{10: "Alice"},
-		target:    "pearl",
+		target:    "land",
 	}
-	_ = m.processSealWordInput(-1004, 10, "Alice", "seals")
-	endText, endMsgID, ok := m.giveUpSealWord(-1004)
-	if !ok || endMsgID != 55 || !strings.Contains(endText, "PEARL") {
-		t.Fatalf("expected giveUpSealWord to reveal PEARL, got ok=%v msgID=%d text=%q", ok, endMsgID, endText)
+	r4 := m.processSealWordInput(-1004, 10, "Alice", "love")
+	if !r4.accepted || len(r4.boardPNG) == 0 {
+		t.Fatalf("expected 4-letter guess to produce PNG board, got accepted=%v pngLen=%d", r4.accepted, len(r4.boardPNG))
+	}
+	endText, endPNG, endMsgID, targetUpper, ok := m.giveUpSealWord(-1004)
+	if !ok || endMsgID != 55 || targetUpper != "LAND" || len(endPNG) == 0 || !strings.Contains(endText, "LAND") {
+		t.Fatalf("expected giveUpSealWord to reveal LAND with PNG, got ok=%v msgID=%d target=%q png=%d text=%q", ok, endMsgID, targetUpper, len(endPNG), endText)
 	}
 
 	// Few-players mode: user 10 and 20 allowed, user 30 ignored.

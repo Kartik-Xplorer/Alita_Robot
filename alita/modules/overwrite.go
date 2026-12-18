@@ -97,6 +97,20 @@ func overwriteGroup(b *gotgbot.Bot, ctx *ext.Context, key string, userID int64) 
 	return data.ChatID, true
 }
 
+// overwriteNoteGroup allows either the member who initiated /save or a group admin
+// to confirm/cancel the note overwrite, while keeping other users out.
+func overwriteNoteGroup(b *gotgbot.Bot, ctx *ext.Context, key string, userID int64) (chatID int64, ok bool) {
+	data, err := getOverwriteCache[overwriteBase](key)
+	if err != nil {
+		return 0, true
+	}
+	if data.UserID != userID && !chat_status.RequireUserAdmin(b, ctx, &gotgbot.Chat{Id: data.ChatID}, userID) {
+		chat_status.NewPermissionResponder(b).Respond(ctx, "chat_status_user_admin_cmd_error", "chat_status_user_admin_button_error", chat_status.WithReplyFallback())
+		return 0, false
+	}
+	return data.ChatID, true
+}
+
 // editOverwriteAnswer replaces the overwrite question in message with text.
 // Pressed in PM, the text names group chatID (withButtonGroupLine) and is
 // sent as HTML; in the group it stays plain text, as it always was.

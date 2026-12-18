@@ -1,0 +1,629 @@
+package modules
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/jpeg"
+	"image/png"
+	"math"
+	"strings"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+
+	"github.com/divkix/Alita_Robot/alita/db/crew"
+)
+
+type passportRenderInput struct {
+	Stats       *crew.PassportStats
+	GroupTitle  string
+	WarnCount   int
+	MaxWarns    int
+	AvatarBytes []byte
+}
+
+var (
+	fontParseOnce sync.Once
+	fontRegular   *opentype.Font
+	fontBold      *opentype.Font
+	fontMono      *opentype.Font
+	fontParseErr  error
+)
+
+func ensureFonts() error {
+	fontParseOnce.Do(func() {
+		fontRegular, fontParseErr = opentype.Parse(goregular.TTF)
+		if fontParseErr != nil {
+			return
+		}
+		fontBold, fontParseErr = opentype.Parse(gobold.TTF)
+		if fontParseErr != nil {
+			return
+		}
+		fontMono, fontParseErr = opentype.Parse(gomono.TTF)
+	})
+	return fontParseErr
+}
+
+func newFace(f *opentype.Font, size float64) font.Face {
+	face, err := opentype.NewFace(f, &opentype.FaceOptions{
+		Size:    size,
+		DPI:     72,
+		Hinting: font.HintingFull,
+	})
+	if err != nil {
+		return nil
+	}
+	return face
+}
+
+func blendPixel(img *image.RGBA, x, y int, c color.NRGBA) {
+	if !image.Pt(x, y).In(img.Bounds()) || c.A == 0 {
+		return
+	}
+	dst := img.RGBAAt(x, y)
+	sa := float64(c.A) / 255.0
+	inv := 1.0 - sa
+	r := uint8(math.Min(255, float64(c.R)*sa+float64(dst.R)*inv))
+	g := uint8(math.Min(255, float64(c.G)*sa+float64(dst.G)*inv))
+	b := uint8(math.Min(255, float64(c.B)*sa+float64(dst.B)*inv))
+	img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+}
+
+func lerpColor(a, b color.NRGBA, t float64) color.NRGBA {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	return color.NRGBA{
+		R: uint8(float64(a.R) + (float64(b.R)-float64(a.R))*t),
+		G: uint8(float64(a.G) + (float64(b.G)-float64(a.G))*t),
+		B: uint8(float64(a.B) + (float64(b.B)-float64(a.B))*t),
+		A: uint8(float64(a.A) + (float64(b.A)-float64(a.A))*t),
+	}
+}
+
+func drawOceanCanvas(w, h int, c1, c2, c3 color.NRGBA) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			t := (float64(x)/float64(w)*0.65 + float64(y)/float64(h)*0.35)
+			var col color.NRGBA
+			if t < 0.45 {
+				col = lerpColor(c1, c2, t/0.45)
+			} else {
+				col = lerpColor(c2, c3, (t-0.45)/0.55)
+			}
+			img.SetRGBA(x, y, color.RGBA{R: col.R, G: col.G, B: col.B, A: 255})
+		}
+	}
+
+	// Soft ice-blue radial glows
+	addRadialGlow(img, float64(w)*0.15, float64(h)*0.18, float64(w)*0.28, color.NRGBA{125, 211, 252, 72})
+	addRadialGlow(img, float64(w)*0.84, float64(h)*0.82, float64(w)*0.30, color.NRGBA{186, 230, 253, 55})
+
+	// Subtle top glossy curve sheen
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			u := float64(x) / float64(w)
+			waveY := float64(h) * (0.34 - 0.12*math.Sin(u*math.Pi*1.35))
+			if float64(y) < waveY {
+				blendPixel(img, x, y, color.NRGBA{255, 255, 255, 20})
+			}
+		}
+	}
+	return img
+}
+
+func addRadialGlow(img *image.RGBA, cx, cy, radius float64, c color.NRGBA) {
+	x0 := max(0, int(cx-radius))
+	y0 := max(0, int(cy-radius))
+	x1 := min(img.Bounds().Dx()-1, int(cx+radius))
+	y1 := min(img.Bounds().Dy()-1, int(cy+radius))
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			dist := math.Hypot(float64(x)-cx, float64(y)-cy)
+			if dist < radius {
+				falloff := math.Pow(1.0-dist/radius, 1.8)
+				col := c
+				col.A = uint8(float64(c.A) * falloff)
+				blendPixel(img, x, y, col)
+			}
+		}
+	}
+}
+
+func roundedRectAlpha(dx, dy, hw, hh, r float64) float64 {
+	qx := math.Abs(dx) - (hw - r)
+	qy := math.Abs(dy) - (hh - r)
+	out := math.Hypot(math.Max(qx, 0), math.Max(qy, 0)) + math.Min(math.Max(qx, qy), 0) - r
+	if out <= -0.75 {
+		return 1
+	}
+	if out >= 0.75 {
+		return 0
+	}
+	return 0.5 - out/1.5
+}
+
+func drawRoundedGlassPanel(img *image.RGBA, x, y, w, h, radius float64, fillTop, fillBot, border color.NRGBA) {
+	cx := x + w/2
+	cy := y + h/2
+	hw := w / 2
+	hh := h / 2
+
+	x0 := max(0, int(x)-2)
+	y0 := max(0, int(y)-2)
+	x1 := min(img.Bounds().Dx()-1, int(x+w)+2)
+	y1 := min(img.Bounds().Dy()-1, int(y+h)+2)
+
+	for py := y0; py <= y1; py++ {
+		t := (float64(py) - y) / math.Max(1, h)
+		fill := lerpColor(fillTop, fillBot, t)
+		for px := x0; px <= x1; px++ {
+			alpha := roundedRectAlpha(float64(px)-cx, float64(py)-cy, hw, hh, radius)
+			if alpha <= 0 {
+				continue
+			}
+			c := fill
+			c.A = uint8(float64(fill.A) * alpha)
+			blendPixel(img, px, py, c)
+
+			// 1.2px specular border
+			innerAlpha := roundedRectAlpha(float64(px)-cx, float64(py)-cy, hw-1.3, hh-1.3, math.Max(0, radius-1.3))
+			edgeAlpha := alpha - innerAlpha
+			if edgeAlpha > 0 && border.A > 0 {
+				bc := border
+				bc.A = uint8(float64(border.A) * edgeAlpha)
+				blendPixel(img, px, py, bc)
+			}
+		}
+	}
+}
+
+func drawArc(img *image.RGBA, cx, cy, r, thickness, startDeg, endDeg float64, cStart, cEnd color.NRGBA) {
+	outer := r + thickness/2
+	inner := r - thickness/2
+	x0 := max(0, int(cx-outer-3))
+	y0 := max(0, int(cy-outer-3))
+	x1 := min(img.Bounds().Dx()-1, int(cx+outer+3))
+	y1 := min(img.Bounds().Dy()-1, int(cy+outer+3))
+
+	span := endDeg - startDeg
+	if span <= 0 {
+		return
+	}
+
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			dx := float64(x) - cx
+			dy := float64(y) - cy
+			dist := math.Hypot(dx, dy)
+			if dist < inner-1 || dist > outer+1 {
+				continue
+			}
+			ang := math.Atan2(dy, dx) * 180 / math.Pi
+			if ang < 0 {
+				ang += 360
+			}
+			if ang < startDeg {
+				ang += 360
+			}
+			if ang < startDeg || ang > endDeg {
+				continue
+			}
+
+			// Anti-aliased radial edge
+			aa := 1.0
+			if dist < inner {
+				aa = math.Max(0, 1.0-(inner-dist))
+			} else if dist > outer {
+				aa = math.Max(0, 1.0-(dist-outer))
+			}
+			t := (ang - startDeg) / span
+			col := lerpColor(cStart, cEnd, t)
+			col.A = uint8(float64(col.A) * aa)
+			blendPixel(img, x, y, col)
+		}
+	}
+}
+
+func drawLine(img *image.RGBA, x1, y1, x2, y2, width float64, col color.NRGBA) {
+	steps := int(math.Ceil(math.Hypot(x2-x1, y2-y1))) * 2
+	if steps < 1 {
+		steps = 1
+	}
+	half := width / 2
+	for i := 0; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		px := x1 + (x2-x1)*t
+		py := y1 + (y2-y1)*t
+		for dy := -int(half + 1); dy <= int(half+1); dy++ {
+			for dx := -int(half + 1); dx <= int(half+1); dx++ {
+				d := math.Hypot(float64(dx), float64(dy))
+				if d <= half+0.6 {
+					aa := 1.0
+					if d > half-0.4 {
+						aa = math.Max(0, 1.0-(d-(half-0.4)))
+					}
+					c := col
+					c.A = uint8(float64(col.A) * aa)
+					blendPixel(img, int(px)+dx, int(py)+dy, c)
+				}
+			}
+		}
+	}
+}
+
+func drawCircleFilled(img *image.RGBA, cx, cy, r float64, col color.NRGBA) {
+	x0 := max(0, int(cx-r-2))
+	y0 := max(0, int(cy-r-2))
+	x1 := min(img.Bounds().Dx()-1, int(cx+r+2))
+	y1 := min(img.Bounds().Dy()-1, int(cy+r+2))
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			d := math.Hypot(float64(x)-cx, float64(y)-cy)
+			if d <= r+0.7 {
+				aa := 1.0
+				if d > r-0.5 {
+					aa = math.Max(0, 1.0-(d-(r-0.5))/1.2)
+				}
+				c := col
+				c.A = uint8(float64(col.A) * aa)
+				blendPixel(img, x, y, c)
+			}
+		}
+	}
+}
+
+func drawText(img *image.RGBA, face font.Face, x, y int, text string, col color.NRGBA) {
+	if face == nil || text == "" {
+		return
+	}
+	d := &font.Drawer{
+		Dst:  img,
+		Src:  image.NewUniform(col),
+		Face: face,
+		Dot:  fixed.P(x, y),
+	}
+	d.DrawString(text)
+}
+
+func measureTextWidth(face font.Face, text string) int {
+	if face == nil {
+		return 0
+	}
+	return font.MeasureString(face, text).Round()
+}
+
+func drawCenteredText(img *image.RGBA, face font.Face, cx, y int, text string, col color.NRGBA) {
+	w := measureTextWidth(face, text)
+	drawText(img, face, cx-w/2, y, text, col)
+}
+
+func drawAvatarCircle(img *image.RGBA, cx, cy, r int, avatarBytes []byte, fallbackLetter string, boldFace font.Face) {
+	// Crisp white border ring
+	drawCircleFilled(img, float64(cx), float64(cy), float64(r+3), color.NRGBA{255, 255, 255, 210})
+	drawCircleFilled(img, float64(cx), float64(cy), float64(r), color.NRGBA{14, 116, 174, 255})
+
+	if len(avatarBytes) > 0 {
+		if src, _, err := image.Decode(bytes.NewReader(avatarBytes)); err == nil {
+			sb := src.Bounds()
+			for dy := -r; dy <= r; dy++ {
+				for dx := -r; dx <= r; dx++ {
+					if float64(dx*dx+dy*dy) <= float64(r*r) {
+						sx := sb.Min.X + (dx+r)*sb.Dx()/(2*r+1)
+						sy := sb.Min.Y + (dy+r)*sb.Dy()/(2*r+1)
+						r32, g32, b32, _ := src.At(sx, sy).RGBA()
+						img.SetRGBA(cx+dx, cy+dy, color.RGBA{
+							R: uint8(r32 >> 8),
+							G: uint8(g32 >> 8),
+							B: uint8(b32 >> 8),
+							A: 255,
+						})
+					}
+				}
+			}
+			return
+		}
+	}
+
+	if fallbackLetter == "" {
+		fallbackLetter = "S"
+	}
+	drawCenteredText(img, boldFace, cx, cy+10, strings.ToUpper(fallbackLetter), color.NRGBA{255, 255, 255, 255})
+}
+
+func formatCompactNum(n int64) string {
+	if n >= 1000000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1000000.0)
+	}
+	if n >= 10000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1000.0)
+	}
+	return formatCommaInt(n)
+}
+
+func formatCommaInt(n int64) string {
+	s := fmt.Sprintf("%d", n)
+	if len(s) <= 3 {
+		return s
+	}
+	var out []byte
+	rem := len(s) % 3
+	if rem > 0 {
+		out = append(out, s[:rem]...)
+	}
+	for i := rem; i < len(s); i += 3 {
+		if len(out) > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, s[i:i+3]...)
+	}
+	return string(out)
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes-1]) + "…"
+}
+
+func renderPassportPNG(in passportRenderInput) ([]byte, error) {
+	if err := ensureFonts(); err != nil {
+		return nil, err
+	}
+
+	const W, H = 1200, 480
+	img := drawOceanCanvas(W, H,
+		color.NRGBA{14, 165, 233, 255}, // #0ea5e9
+		color.NRGBA{2, 132, 199, 255},  // #0284c7
+		color.NRGBA{12, 74, 110, 255},  // #0c4a6e
+	)
+
+	// Faces
+	fHero := newFace(fontBold, 68)
+	fTitle := newFace(fontBold, 34)
+	fSub := newFace(fontRegular, 21)
+	fNum := newFace(fontBold, 27)
+	fSmall := newFace(fontRegular, 18)
+	fChip := newFace(fontBold, 17)
+	fMono := newFace(fontMono, 18)
+	defer func() {
+		for _, f := range []font.Face{fHero, fTitle, fSub, fNum, fSmall, fChip, fMono} {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}()
+
+	// Left Speedometer Gauge (clearly displays Group Rank!)
+	const cx, cy, r = 235.0, 240.0, 128.0
+	const startDeg, totalDeg = 160.0, 220.0
+	pct := float64(in.Stats.Rank.ProgressPct) / 100.0
+	if pct < 0.06 {
+		pct = 0.06
+	}
+	endDeg := startDeg + totalDeg*pct
+
+	drawArc(img, cx, cy, r+22, 2.5, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 95}, color.NRGBA{255, 255, 255, 95})
+	drawArc(img, cx, cy, r, 34, startDeg, startDeg+totalDeg, color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 45})
+	drawArc(img, cx, cy, r, 34, startDeg, endDeg, color.NRGBA{224, 242, 254, 150}, color.NRGBA{255, 255, 255, 245})
+
+	// Gauge Ticks
+	for i := 0; i <= 14; i++ {
+		deg := (startDeg + totalDeg*float64(i)/14.0) * math.Pi / 180.0
+		x1 := cx + (r-15)*math.Cos(deg)
+		y1 := cy + (r-15)*math.Sin(deg)
+		x2 := cx + (r-5)*math.Cos(deg)
+		y2 := cy + (r-5)*math.Sin(deg)
+		drawLine(img, x1, y1, x2, y2, 2.2, color.NRGBA{255, 255, 255, 130})
+	}
+	// Sparkles inside filled arc
+	for i := 0; i < 16; i++ {
+		deg := (startDeg + totalDeg*pct*(0.2+float64(i)/16.0*0.75)) * math.Pi / 180.0
+		rad := r + float64((i*5)%17-8)
+		drawCircleFilled(img, cx+rad*math.Cos(deg), cy+rad*math.Sin(deg), 2.2, color.NRGBA{255, 255, 255, 210})
+	}
+	// Needle
+	nRad := endDeg * math.Pi / 180.0
+	drawLine(img, cx+(r-20)*math.Cos(nRad), cy+(r-20)*math.Sin(nRad), cx+(r+20)*math.Cos(nRad), cy+(r+20)*math.Sin(nRad), 4.5, color.NRGBA{255, 255, 255, 255})
+
+	rankText := fmt.Sprintf("#%d", in.Stats.GroupRank)
+	ofText := fmt.Sprintf("OF %d IN GROUP", max(1, in.Stats.GroupTotal))
+	drawCenteredText(img, fHero, int(cx), int(cy)-2, rankText, color.NRGBA{255, 255, 255, 255})
+	drawCenteredText(img, fSmall, int(cx), int(cy)+32, ofText, color.NRGBA{224, 242, 254, 235})
+
+	// Right Identity Zone (x=475..1145)
+	firstLetter := "S"
+	if rns := []rune(in.Stats.DisplayName); len(rns) > 0 {
+		firstLetter = string(rns[0])
+	}
+	drawAvatarCircle(img, 515, 86, 40, in.AvatarBytes, firstLetter, fTitle)
+
+	nameStr := truncateRunes(in.Stats.DisplayName, 20)
+	drawText(img, fTitle, 575, 80, nameStr, color.NRGBA{255, 255, 255, 255})
+
+	subStr := truncateRunes(in.GroupTitle, 28)
+	if in.Stats.Username != "" {
+		subStr = fmt.Sprintf("@%s · %s", in.Stats.Username, subStr)
+	}
+	drawText(img, fMono, 575, 110, subStr, color.NRGBA{224, 242, 254, 220})
+
+	// Warning Shield Pill (Top Right)
+	warnPillText := fmt.Sprintf("%d/%d Warn", in.WarnCount, max(1, in.MaxWarns))
+	drawRoundedGlassPanel(img, 995, 58, 150, 38, 19,
+		color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 28}, color.NRGBA{255, 255, 255, 85})
+	drawCircleFilled(img, 1020, 77, 5, color.NRGBA{167, 243, 208, 255})
+	drawText(img, fChip, 1035, 83, warnPillText, color.NRGBA{255, 255, 255, 255})
+
+	// Global vs Local Split Story
+	globalText := fmt.Sprintf("%s global · %d groups", formatCompactNum(in.Stats.GlobalMessages), max(1, in.Stats.ActiveGroups))
+	localText := fmt.Sprintf("%s this chat", formatCompactNum(in.Stats.ChatMessages))
+	drawText(img, fNum, 475, 182, formatCompactNum(in.Stats.GlobalMessages), color.NRGBA{255, 255, 255, 255})
+	wGlob := measureTextWidth(fNum, formatCompactNum(in.Stats.GlobalMessages))
+	drawText(img, fSmall, 475+wGlob+10, 182, fmt.Sprintf("global · %d groups", max(1, in.Stats.ActiveGroups)), color.NRGBA{224, 242, 254, 225})
+
+	_ = globalText
+	wLoc := measureTextWidth(fSmall, localText)
+	drawText(img, fSmall, 1145-wLoc, 182, localText, color.NRGBA{255, 255, 255, 245})
+
+	// Two-tone Split Capsule Bar
+	barX, barY, barW, barH := 475.0, 202.0, 670.0, 16.0
+	drawRoundedGlassPanel(img, barX, barY, barW, barH, 8,
+		color.NRGBA{255, 255, 255, 55}, color.NRGBA{255, 255, 255, 40}, color.NRGBA{255, 255, 255, 80})
+	localShare := 0.25
+	if in.Stats.GlobalMessages > 0 {
+		localShare = float64(in.Stats.ChatMessages) / float64(in.Stats.GlobalMessages)
+		if localShare < 0.08 {
+			localShare = 0.08
+		}
+		if localShare > 0.92 {
+			localShare = 0.92
+		}
+	}
+	otherW := (barW - 6) * (1.0 - localShare)
+	localW := (barW - 6) * localShare
+	drawRoundedGlassPanel(img, barX+3, barY+3, otherW, barH-6, 5,
+		color.NRGBA{255, 255, 255, 235}, color.NRGBA{224, 242, 254, 220}, color.NRGBA{255, 255, 255, 0})
+	drawRoundedGlassPanel(img, barX+3+otherW+2, barY+3, localW-2, barH-6, 5,
+		color.NRGBA{125, 211, 252, 255}, color.NRGBA{56, 189, 248, 255}, color.NRGBA{255, 255, 255, 0})
+
+	// 3 Clean Frosted Achievement Chips
+	winsChip := fmt.Sprintf("%d Wins (%d here)", in.Stats.GlobalWins, in.Stats.ChatWins)
+	wordChip := "Best: —"
+	if in.Stats.LongestWord != "" {
+		wordChip = "Best: " + truncateRunes(in.Stats.LongestWord, 12)
+	}
+	secretsChip := fmt.Sprintf("%d Titles · %d Rare", in.Stats.SecretsTitles, in.Stats.SecretsRare)
+
+	chips := []string{winsChip, wordChip, secretsChip}
+	chipX := 475.0
+	for _, label := range chips {
+		cw := float64(measureTextWidth(fChip, label)) + 40
+		drawRoundedGlassPanel(img, chipX, 246, cw, 40, 20,
+			color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 26}, color.NRGBA{255, 255, 255, 80})
+		drawText(img, fChip, int(chipX)+20, 272, label, color.NRGBA{255, 255, 255, 255})
+		chipX += cw + 14
+	}
+
+	// Bottom Milky Frosted Ribbon
+	drawRoundedGlassPanel(img, 0, 392, float64(W), 88, 0,
+		color.NRGBA{255, 255, 255, 58}, color.NRGBA{255, 255, 255, 32}, color.NRGBA{255, 255, 255, 95})
+
+	rankLabel := fmt.Sprintf("%s · LVL %d", in.Stats.Rank.Title, in.Stats.Rank.Level)
+	drawText(img, fSub, 44, 444, rankLabel, color.NRGBA{255, 255, 255, 255})
+
+	nextLabel := fmt.Sprintf("%d%% -> %s", in.Stats.Rank.ProgressPct, in.Stats.Rank.NextTitle)
+	if in.Stats.Rank.MaxRank {
+		nextLabel = "100% · Max Rank"
+	}
+	nextW := measureTextWidth(fMono, nextLabel)
+	drawText(img, fMono, W-44-nextW, 443, nextLabel, color.NRGBA{255, 255, 255, 240})
+
+	// Hatched XP Bar inside ribbon
+	xpX := 44 + measureTextWidth(fSub, rankLabel) + 28
+	xpEnd := W - 44 - nextW - 28
+	if xpEnd-xpX > 120 {
+		xpW := float64(xpEnd - xpX)
+		drawRoundedGlassPanel(img, float64(xpX), 430, xpW, 14, 7,
+			color.NRGBA{255, 255, 255, 40}, color.NRGBA{255, 255, 255, 25}, color.NRGBA{255, 255, 255, 70})
+		fillW := math.Max(14, xpW*float64(in.Stats.Rank.ProgressPct)/100.0)
+		drawRoundedGlassPanel(img, float64(xpX), 430, fillW, 14, 7,
+			color.NRGBA{255, 255, 255, 245}, color.NRGBA{224, 242, 254, 235}, color.NRGBA{255, 255, 255, 0})
+	}
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalMembers int64) ([]byte, error) {
+	if err := ensureFonts(); err != nil {
+		return nil, err
+	}
+
+	const W, H = 1200, 540
+	img := drawOceanCanvas(W, H,
+		color.NRGBA{7, 48, 86, 255},
+		color.NRGBA{9, 29, 56, 255},
+		color.NRGBA{5, 18, 36, 255},
+	)
+
+	fHead := newFace(fontBold, 28)
+	fTitle := newFace(fontBold, 34)
+	fRow := newFace(fontBold, 21)
+	fMono := newFace(fontMono, 20)
+	fSmall := newFace(fontRegular, 18)
+	defer func() {
+		for _, f := range []font.Face{fHead, fTitle, fRow, fMono, fSmall} {
+			if f != nil {
+				_ = f.Close()
+			}
+		}
+	}()
+
+	// Left Glossy #1 Spotlight Card
+	drawRoundedGlassPanel(img, 36, 36, 400, 468, 28,
+		color.NRGBA{56, 189, 248, 120}, color.NRGBA{2, 132, 199, 95}, color.NRGBA{255, 255, 255, 90})
+	drawText(img, fHead, 66, 86, "CREWBOARD", color.NRGBA{255, 255, 255, 255})
+	drawText(img, fSmall, 66, 114, truncateRunes(groupTitle, 26), color.NRGBA{224, 242, 254, 215})
+
+	if len(entries) > 0 {
+		top := entries[0]
+		drawText(img, fMono, 66, 210, "RANK #01 · TOP SAILOR", color.NRGBA{186, 230, 253, 240})
+		drawText(img, fTitle, 66, 256, truncateRunes(top.DisplayName, 16), color.NRGBA{255, 255, 255, 255})
+		drawText(img, fMono, 66, 294, fmt.Sprintf("%s pts · %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{224, 242, 254, 245})
+		drawText(img, fSmall, 66, 330, top.RankTitle, color.NRGBA{255, 255, 255, 215})
+
+		drawRoundedGlassPanel(img, 66, 412, 340, 56, 16,
+			color.NRGBA{255, 255, 255, 42}, color.NRGBA{255, 255, 255, 20}, color.NRGBA{255, 255, 255, 75})
+		drawText(img, fSmall, 88, 446, "Messages", color.NRGBA{224, 242, 254, 225})
+		mStr := formatCommaInt(top.Messages)
+		drawText(img, fMono, 384-measureTextWidth(fMono, mStr), 446, mStr, color.NRGBA{255, 255, 255, 255})
+	} else {
+		drawText(img, fSmall, 66, 260, "No activity recorded yet.", color.NRGBA{224, 242, 254, 220})
+	}
+
+	// Right Frosted Pill Rows (Top 7)
+	drawText(img, fSmall, 476, 62, "RANK · SAILOR", color.NRGBA{186, 230, 253, 185})
+	hdrRight := "MSGS       PTS"
+	drawText(img, fSmall, 1136-measureTextWidth(fSmall, hdrRight), 62, hdrRight, color.NRGBA{186, 230, 253, 185})
+
+	limit := min(7, len(entries))
+	for i := 0; i < limit; i++ {
+		e := entries[i]
+		ry := 84 + i*60
+		drawRoundedGlassPanel(img, 464, float64(ry), 700, 48, 24,
+			color.NRGBA{255, 255, 255, 36}, color.NRGBA{255, 255, 255, 16}, color.NRGBA{255, 255, 255, 58})
+		drawText(img, fMono, 492, ry+31, fmt.Sprintf("%02d", e.Position), color.NRGBA{186, 230, 253, 255})
+		drawText(img, fRow, 540, ry+31, truncateRunes(e.DisplayName, 20), color.NRGBA{255, 255, 255, 255})
+
+		msgsStr := formatCompactNum(e.Messages)
+		ptsStr := formatCommaInt(e.Points)
+		drawText(img, fMono, 1020-measureTextWidth(fMono, msgsStr), ry+31, msgsStr, color.NRGBA{224, 242, 254, 210})
+		drawText(img, fMono, 1136-measureTextWidth(fMono, ptsStr), ry+31, ptsStr, color.NRGBA{255, 255, 255, 255})
+	}
+
+	footer := fmt.Sprintf("Group Only · %d tracked sailors · Powered by SEAL", totalMembers)
+	drawText(img, fSmall, 476, 520, footer, color.NRGBA{186, 230, 253, 175})
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

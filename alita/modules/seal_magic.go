@@ -15,6 +15,7 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/divkix/Alita_Robot/alita/db/crew"
 	"github.com/divkix/Alita_Robot/alita/utils/formatting"
 )
 
@@ -246,6 +247,7 @@ func (s *sealMagicState) buildSealSummonResponse(chatID, userID int64, displayNa
 	if s.legendaryChance > 0 && s.randIntN(s.legendaryChance) == 0 {
 		rec.rareCount++
 		title := s.awardTitle(rec)
+		crew.RecordSecretDiscovery(userID, len(rec.titles), rec.rareCount)
 		if title != "" {
 			return legendaryGoldenSealReply + fmt.Sprintf("\n\n👑 <b>Title unlocked:</b> <i>%s</i>", html.EscapeString(title)), true
 		}
@@ -256,6 +258,7 @@ func (s *sealMagicState) buildSealSummonResponse(chatID, userID int64, displayNa
 		rec.rareCount++
 		event := rareOceanEvents[s.randIntN(len(rareOceanEvents))]
 		title := s.awardTitle(rec)
+		crew.RecordSecretDiscovery(userID, len(rec.titles), rec.rareCount)
 		if title != "" {
 			return event + fmt.Sprintf("\n\n👑 <b>Title unlocked:</b> <i>%s</i>", html.EscapeString(title)), true
 		}
@@ -269,9 +272,13 @@ func (s *sealMagicState) buildSealSummonResponse(chatID, userID int64, displayNa
 	}
 
 	if title := s.awardTitle(rec); title != "" && s.randIntN(2) == 0 {
+		crew.RecordSecretDiscovery(userID, len(rec.titles), rec.rareCount)
 		reply += fmt.Sprintf("\n\n👑 <b>Title unlocked:</b> <i>%s</i>", html.EscapeString(title))
-	} else if s.randIntN(4) == 0 {
-		reply += "\n\n<i>" + sealClues[s.randIntN(len(sealClues))] + "</i>"
+	} else {
+		crew.RecordSecretDiscovery(userID, len(rec.titles), rec.rareCount)
+		if s.randIntN(4) == 0 {
+			reply += "\n\n<i>" + sealClues[s.randIntN(len(sealClues))] + "</i>"
+		}
 	}
 
 	return reply, true
@@ -294,6 +301,7 @@ func (s *sealMagicState) buildMultiSealResponse(chatID, userID int64, count int)
 	if title := s.awardTitle(rec); title != "" {
 		msg += fmt.Sprintf("\n\n👑 <b>Title unlocked:</b> <i>%s</i>", html.EscapeString(title))
 	}
+	crew.RecordSecretDiscovery(userID, len(rec.titles), rec.rareCount)
 	return msg, true
 }
 

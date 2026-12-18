@@ -1,0 +1,973 @@
+package modules
+
+import (
+	"fmt"
+	"html"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/PaulSonOfLars/gotgbot/v2"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/callbackquery"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
+	log "github.com/sirupsen/logrus"
+
+	"github.com/divkix/Alita_Robot/alita/db/crew"
+	"github.com/divkix/Alita_Robot/alita/utils/chat_status"
+	"github.com/divkix/Alita_Robot/alita/utils/formatting"
+)
+
+var gamesModule = moduleStruct{
+	moduleName:   "Games",
+	handlerGroup: 11,
+}
+
+type gamePlayer struct {
+	id   int64
+	name string
+}
+
+// --- Letter Tide ---
+
+type letterTidePhase int
+
+const (
+	ltLobby letterTidePhase = iota
+	ltPlaying
+)
+
+type letterTideGame struct {
+	chatID       int64
+	hostID       int64
+	messageID    int64
+	phase        letterTidePhase
+	players      []gamePlayer
+	turnIdx      int
+	round        int
+	anchorLetter byte
+	usedWords    map[string]bool
+	lastWord     string
+	longestWord  string
+	timer        *time.Timer
+	lobbyTimer   *time.Timer
+}
+
+func letterTideDifficulty(round int) (minLen int, turnSec int) {
+	switch {
+	case round <= 2:
+		return 3, 25
+	case round <= 4:
+		return 4, 20
+	case round <= 6:
+		return 5, 15
+	default:
+		extra := (round - 7) / 2
+		return 6 + extra, 12
+	}
+}
+
+// --- SealWord ---
+
+type sealWordMode int
+
+const (
+	swSolo sealWordMode = iota
+	swAll
+	swFew
+)
+
+type sealWordGuess struct {
+	word  string
+	tiles string
+	by    string
+}
+
+type sealWordGame struct {
+	chatID    int64
+	hostID    int64
+	messageID int64
+	mode      sealWordMode
+	inLobby   bool
+	allowed   map[int64]string
+	target    string
+	guesses   []sealWordGuess
+	maxTries  int
+	lobbyTmr  *time.Timer
+}
+
+// --- Fish Rush ---
+
+type fishRushGame struct {
+	id        string
+	chatID    int64
+	messageID int64
+	ready     bool
+	winnerID  int64
+}
+
+type gamesManager struct {
+	mu          sync.Mutex
+	letterTides map[int64]*letterTideGame
+	sealWords   map[int64]*sealWordGame
+	fishRushes  map[int64]*fishRushGame
+	randIntN    func(int) int
+}
+
+func newGamesManager() *gamesManager {
+	return &gamesManager{
+		letterTides: make(map[int64]*letterTideGame),
+		sealWords:   make(map[int64]*sealWordGame),
+		fishRushes:  make(map[int64]*fishRushGame),
+		randIntN:    rand.IntN,
+	}
+}
+
+var defaultGames = newGamesManager()
+
+// LoadGames registers /lettertide, /sealword, /fishrush, /endgame, and game callbacks.
+func LoadGames(dispatcher *ext.Dispatcher) {
+	dispatcher.AddHandler(handlers.NewCommand("lettertide", gamesModule.cmdLetterTide))
+	dispatcher.AddHandler(handlers.NewCommand("sealword", gamesModule.cmdSealWord))
+	dispatcher.AddHandler(handlers.NewCommand("fishrush", gamesModule.cmdFishRush))
+	dispatcher.AddHandler(handlers.NewCommand("endgame", gamesModule.cmdEndGame))
+
+	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_lt"), gamesModule.cbLetterTide))
+	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_sw"), gamesModule.cbSealWord))
+	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_fr"), gamesModule.cbFishRush))
+
+	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Text, gamesModule.handleGameInput), gamesModule.handlerGroup)
+	log.Info("[Modules] Games module loaded")
+}
+
+func playerDisplayName(u *gotgbot.User) string {
+	if u == nil {
+		return "Sailor"
+	}
+	if u.Username != "" {
+		return "@" + u.Username
+	}
+	if u.FirstName != "" {
+		return u.FirstName
+	}
+	return fmt.Sprintf("User %d", u.Id)
+}
+
+func isGroupChat(chat *gotgbot.Chat) bool {
+	return chat != nil && (chat.Type == "group" || chat.Type == "supergroup")
+}
+
+func editGameMessage(b *gotgbot.Bot, chatID, msgID int64, text string, kb *gotgbot.InlineKeyboardMarkup) {
+	if b == nil || msgID == 0 {
+		return
+	}
+	opts := &gotgbot.EditMessageTextOpts{
+		ChatId:    chatID,
+		MessageId: msgID,
+		Text:      text,
+		ParseMode: formatting.HTML,
+	}
+	if kb != nil {
+		opts.ReplyMarkup = *kb
+	}
+	_, _, _ = b.EditMessageText(opts)
+}
+
+// ---------- Letter Tide ----------
+
+func renderLetterTideLobby(g *letterTideGame) (string, gotgbot.InlineKeyboardMarkup) {
+	var names []string
+	for i, p := range g.players {
+		names = append(names, fmt.Sprintf("%d. %s", i+1, html.EscapeString(p.name)))
+	}
+	text := fmt.Sprintf(
+		"🌊 <b>LETTER TIDE — Lobby</b>\n\n"+
+			"The first player writes <b>any word</b> — its starting letter becomes the battle letter for everyone!\n"+
+			"Each round gets harder (longer words, shorter timer).\n\n"+
+			"<b>Crew joined (%d):</b>\n%s\n\n"+
+			"<i>Tap Join Battle below! Starts automatically in 25s (min 2 players).</i>",
+		len(g.players), strings.Join(names, "\n"),
+	)
+	kb := gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				{
+					Text:         "🦭 Join Battle",
+					CallbackData: encodeCallbackData("game_lt", map[string]string{"a": "join", "c": strconv.FormatInt(g.chatID, 10)}),
+				},
+				{
+					Text:         "⚓ Start Now",
+					CallbackData: encodeCallbackData("game_lt", map[string]string{"a": "start", "c": strconv.FormatInt(g.chatID, 10)}),
+				},
+			},
+		},
+	}
+	return text, kb
+}
+
+func renderLetterTideBoard(g *letterTideGame, notice string) string {
+	minLen, turnSec := letterTideDifficulty(g.round)
+	current := g.players[g.turnIdx]
+
+	var letterInfo string
+	if g.anchorLetter == 0 {
+		letterInfo = "<b>Anchor letter:</b> <i>Waiting for first word...</i>"
+	} else {
+		letterInfo = fmt.Sprintf("<b>Anchor letter:</b> <code>%s</code>", strings.ToUpper(string(g.anchorLetter)))
+	}
+
+	var crew []string
+	for i, p := range g.players {
+		marker := "•"
+		if i == g.turnIdx {
+			marker = "👉"
+		}
+		crew = append(crew, fmt.Sprintf("%s %s", marker, html.EscapeString(p.name)))
+	}
+
+	lastInfo := ""
+	if g.lastWord != "" {
+		lastInfo = fmt.Sprintf("\n<b>Last word:</b> <code>%s</code>", html.EscapeString(g.lastWord))
+	}
+	noticeBlock := ""
+	if notice != "" {
+		noticeBlock = "\n\n" + notice
+	}
+
+	return fmt.Sprintf(
+		"🌊 <b>LETTER TIDE — Round %d</b>\n\n"+
+			"%s\n"+
+			"<b>Min length:</b> %d letters · <b>Timer:</b> %ds%s\n\n"+
+			"<b>Turn:</b> <a href=\"tg://user?id=%d\">%s</a>\n"+
+			"<b>Alive (%d):</b>\n%s%s",
+		g.round, letterInfo, minLen, turnSec, lastInfo,
+		current.id, html.EscapeString(current.name),
+		len(g.players), strings.Join(crew, "\n"), noticeBlock,
+	)
+}
+
+func (moduleStruct) cmdLetterTide(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if !isGroupChat(chat) {
+		_, _ = msg.Reply(b, "🌊 Letter Tide can only be played in groups!", nil)
+		return ext.EndGroups
+	}
+
+	defaultGames.mu.Lock()
+	if _, exists := defaultGames.letterTides[chat.Id]; exists {
+		defaultGames.mu.Unlock()
+		_, _ = msg.Reply(b, "🌊 A Letter Tide battle is already active in this harbour! Use /endgame to stop it.", nil)
+		return ext.EndGroups
+	}
+
+	g := &letterTideGame{
+		chatID:    chat.Id,
+		hostID:    user.Id,
+		phase:     ltLobby,
+		players:   []gamePlayer{{id: user.Id, name: playerDisplayName(user)}},
+		round:     1,
+		usedWords: make(map[string]bool),
+	}
+	text, kb := renderLetterTideLobby(g)
+	defaultGames.letterTides[chat.Id] = g
+	defaultGames.mu.Unlock()
+
+	sent, err := msg.Reply(b, text, &gotgbot.SendMessageOpts{
+		ParseMode:   formatting.HTML,
+		ReplyMarkup: kb,
+	})
+	if err != nil {
+		defaultGames.mu.Lock()
+		delete(defaultGames.letterTides, chat.Id)
+		defaultGames.mu.Unlock()
+		return ext.EndGroups
+	}
+
+	defaultGames.mu.Lock()
+	if cur, ok := defaultGames.letterTides[chat.Id]; ok && cur == g {
+		g.messageID = sent.MessageId
+		g.lobbyTimer = time.AfterFunc(25*time.Second, func() {
+			defaultGames.startLetterTideLobby(b, chat.Id)
+		})
+	}
+	defaultGames.mu.Unlock()
+	return ext.EndGroups
+}
+
+func (m *gamesManager) startLetterTideLobby(b *gotgbot.Bot, chatID int64) {
+	m.mu.Lock()
+	g, ok := m.letterTides[chatID]
+	if !ok || g.phase != ltLobby {
+		m.mu.Unlock()
+		return
+	}
+	if g.lobbyTimer != nil {
+		g.lobbyTimer.Stop()
+	}
+	if len(g.players) < 2 {
+		delete(m.letterTides, chatID)
+		msgID := g.messageID
+		m.mu.Unlock()
+		if b != nil && msgID != 0 {
+			editGameMessage(b, chatID, msgID, "🌊 <b>LETTER TIDE</b> cancelled — need at least 2 players to set sail.", nil)
+		}
+		return
+	}
+
+	g.phase = ltPlaying
+	g.turnIdx = 0
+	g.round = 1
+	text := renderLetterTideBoard(g, "⚓ <i>Player 1: type any valid word to set the battle letter!</i>")
+	msgID := g.messageID
+	m.scheduleLetterTideTurnTimeoutLocked(b, g)
+	m.mu.Unlock()
+
+	if b != nil && msgID != 0 {
+		editGameMessage(b, chatID, msgID, text, nil)
+	}
+}
+
+func (m *gamesManager) scheduleLetterTideTurnTimeoutLocked(b *gotgbot.Bot, g *letterTideGame) {
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+	_, turnSec := letterTideDifficulty(g.round)
+	expectedRound := g.round
+	expectedTurn := g.turnIdx
+	chatID := g.chatID
+	g.timer = time.AfterFunc(time.Duration(turnSec)*time.Second, func() {
+		m.handleLetterTideTimeout(b, chatID, expectedRound, expectedTurn)
+	})
+}
+
+func (m *gamesManager) handleLetterTideTimeout(b *gotgbot.Bot, chatID int64, round, turnIdx int) {
+	m.mu.Lock()
+	g, ok := m.letterTides[chatID]
+	if !ok || g.phase != ltPlaying || g.round != round || g.turnIdx != turnIdx {
+		m.mu.Unlock()
+		return
+	}
+	eliminated := g.players[g.turnIdx]
+	g.players = append(g.players[:g.turnIdx], g.players[g.turnIdx+1:]...)
+
+	if len(g.players) == 1 {
+		winner := g.players[0]
+		longest := g.longestWord
+		delete(m.letterTides, chatID)
+		m.mu.Unlock()
+		crew.RecordGameWin(chatID, winner.id, winner.name, "", "lettertide", longest)
+		if b != nil {
+			_, _ = b.SendMessage(chatID, fmt.Sprintf(
+				"🏆 <b>LETTER TIDE CHAMPION!</b>\n\n⏰ %s ran out of time!\n🦭 <b>%s</b> is the last sailor standing (survived %d rounds)!",
+				html.EscapeString(eliminated.name), html.EscapeString(winner.name), g.round,
+			), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		}
+		return
+	}
+
+	if g.turnIdx >= len(g.players) {
+		g.turnIdx = 0
+		g.round++
+	}
+	notice := fmt.Sprintf("⏰ <b>%s</b> timed out and fell overboard!", html.EscapeString(eliminated.name))
+	text := renderLetterTideBoard(g, notice)
+	msgID := g.messageID
+	m.scheduleLetterTideTurnTimeoutLocked(b, g)
+	m.mu.Unlock()
+
+	if b != nil && msgID != 0 {
+		editGameMessage(b, chatID, msgID, text, nil)
+	}
+}
+
+func (m *gamesManager) processLetterTideWord(chatID, userID int64, rawWord string) (handled bool, editText string, winMsg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	g, ok := m.letterTides[chatID]
+	if !ok || g.phase != ltPlaying {
+		return false, "", ""
+	}
+	if g.players[g.turnIdx].id != userID {
+		return false, "", ""
+	}
+
+	word := strings.ToLower(strings.TrimSpace(rawWord))
+	// Ignore multi-word chat chatter; only evaluate single-word attempts.
+	if word == "" || strings.ContainsAny(word, " \t\n") || strings.HasPrefix(word, "/") {
+		return false, "", ""
+	}
+
+	minLen, _ := letterTideDifficulty(g.round)
+	var failReason string
+	if !isValidEnglishWord(word) {
+		failReason = fmt.Sprintf("<code>%s</code> is not in my ocean dictionary", html.EscapeString(word))
+	} else if len(word) < minLen {
+		failReason = fmt.Sprintf("<code>%s</code> is too short (need %d+ letters)", html.EscapeString(word), minLen)
+	} else if g.anchorLetter != 0 && word[0] != g.anchorLetter {
+		failReason = fmt.Sprintf("<code>%s</code> does not start with <code>%s</code>", html.EscapeString(word), strings.ToUpper(string(g.anchorLetter)))
+	} else if g.usedWords[word] {
+		failReason = fmt.Sprintf("<code>%s</code> was already used", html.EscapeString(word))
+	}
+
+	if failReason != "" {
+		eliminated := g.players[g.turnIdx]
+		g.players = append(g.players[:g.turnIdx], g.players[g.turnIdx+1:]...)
+		if len(g.players) == 1 {
+			if g.timer != nil {
+				g.timer.Stop()
+			}
+			winner := g.players[0]
+			longest := g.longestWord
+			delete(m.letterTides, chatID)
+			crew.RecordGameWin(chatID, winner.id, winner.name, "", "lettertide", longest)
+			return true, "", fmt.Sprintf(
+				"🏆 <b>LETTER TIDE CHAMPION!</b>\n\n💥 %s (%s) sank!\n🦭 <b>%s</b> wins the battle after %d rounds!",
+				html.EscapeString(eliminated.name), failReason, html.EscapeString(winner.name), g.round,
+			)
+		}
+		if g.turnIdx >= len(g.players) {
+			g.turnIdx = 0
+			g.round++
+		}
+		notice := fmt.Sprintf("💦 <b>%s</b> knocked overboard (%s)!", html.EscapeString(eliminated.name), failReason)
+		return true, renderLetterTideBoard(g, notice), ""
+	}
+
+	// Valid word!
+	if g.anchorLetter == 0 {
+		g.anchorLetter = word[0]
+	}
+	g.usedWords[word] = true
+	g.lastWord = word
+	if len(word) > len(g.longestWord) {
+		g.longestWord = word
+	}
+	g.turnIdx++
+	if g.turnIdx >= len(g.players) {
+		g.turnIdx = 0
+		g.round++
+	}
+	return true, renderLetterTideBoard(g, ""), ""
+}
+
+func (moduleStruct) cbLetterTide(b *gotgbot.Bot, ctx *ext.Context) error {
+	query, ok := callbackQueryFromContext(ctx)
+	if !ok || query == nil {
+		return ext.EndGroups
+	}
+	decoded, ok := decodeCallbackData(query.Data, "game_lt")
+	if !ok {
+		return answerInvalidCallback(b, ctx, query)
+	}
+	action, _ := decoded.Field("a")
+	chatStr, _ := decoded.Field("c")
+	chatID, err := strconv.ParseInt(chatStr, 10, 64)
+	if err != nil {
+		return answerInvalidCallback(b, ctx, query)
+	}
+
+	defaultGames.mu.Lock()
+	g, exists := defaultGames.letterTides[chatID]
+	if !exists || g.phase != ltLobby {
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This lobby is no longer active."})
+		return ext.EndGroups
+	}
+
+	switch action {
+	case "join":
+		already := false
+		for _, p := range g.players {
+			if p.id == query.From.Id {
+				already = true
+				break
+			}
+		}
+		if already {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "You're already in the crew!"})
+			return ext.EndGroups
+		}
+		g.players = append(g.players, gamePlayer{id: query.From.Id, name: playerDisplayName(&query.From)})
+		text, kb := renderLetterTideLobby(g)
+		msgID := g.messageID
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🦭 Welcome aboard!"})
+		editGameMessage(b, chatID, msgID, text, &kb)
+	case "start":
+		if query.From.Id != g.hostID {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Only the host can start early!"})
+			return ext.EndGroups
+		}
+		if len(g.players) < 2 {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Need at least 2 players to start!"})
+			return ext.EndGroups
+		}
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "⚓ Starting battle!"})
+		defaultGames.startLetterTideLobby(b, chatID)
+	default:
+		defaultGames.mu.Unlock()
+	}
+	return ext.EndGroups
+}
+
+// ---------- SealWord ----------
+
+func evaluateSealWordGuess(guess, target string) string {
+	g := []rune(strings.ToLower(guess))
+	t := []rune(strings.ToLower(target))
+	res := make([]string, 5)
+	remaining := make(map[rune]int)
+
+	for i := 0; i < 5; i++ {
+		if g[i] == t[i] {
+			res[i] = "🟩"
+		} else {
+			remaining[t[i]]++
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if res[i] != "" {
+			continue
+		}
+		if remaining[g[i]] > 0 {
+			res[i] = "🟨"
+			remaining[g[i]]--
+		} else {
+			res[i] = "⬛"
+		}
+	}
+	return strings.Join(res, "")
+}
+
+func renderSealWordBoard(g *sealWordGame) string {
+	modeLabel := "Solo"
+	switch g.mode {
+	case swAll:
+		modeLabel = "All Crew"
+	case swFew:
+		var names []string
+		for _, n := range g.allowed {
+			names = append(names, html.EscapeString(n))
+		}
+		slices.Sort(names)
+		modeLabel = "Crew (" + strings.Join(names, ", ") + ")"
+	}
+
+	var rows []string
+	for _, gs := range g.guesses {
+		rows = append(rows, fmt.Sprintf("%s  <code>%s</code> <i>(%s)</i>", gs.tiles, strings.ToUpper(gs.word), html.EscapeString(gs.by)))
+	}
+	for i := len(g.guesses); i < g.maxTries; i++ {
+		rows = append(rows, "⬜⬜⬜⬜⬜")
+	}
+
+	return fmt.Sprintf(
+		"🦭 <b>SEALWORD</b> · <i>%s</i>\n\n%s\n\n<i>Type any 5-letter English word to guess! (%d/%d)</i>",
+		modeLabel, strings.Join(rows, "\n"), len(g.guesses), g.maxTries,
+	)
+}
+
+func renderSealWordLobby(g *sealWordGame) (string, gotgbot.InlineKeyboardMarkup) {
+	var names []string
+	for _, n := range g.allowed {
+		names = append(names, "• "+html.EscapeString(n))
+	}
+	slices.Sort(names)
+	text := fmt.Sprintf(
+		"🦭 <b>SEALWORD — Few-Players Lobby</b>\n\n<b>Players (%d/4):</b>\n%s\n\n<i>Tap Join below! Host can tap Start anytime.</i>",
+		len(g.allowed), strings.Join(names, "\n"),
+	)
+	kb := gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				{Text: "🦭 Join (max 4)", CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "join", "c": strconv.FormatInt(g.chatID, 10)})},
+				{Text: "⚓ Start", CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "start", "c": strconv.FormatInt(g.chatID, 10)})},
+			},
+		},
+	}
+	return text, kb
+}
+
+func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if !isGroupChat(chat) {
+		_, _ = msg.Reply(b, "🦭 SealWord is designed for group chats!", nil)
+		return ext.EndGroups
+	}
+
+	defaultGames.mu.Lock()
+	if _, exists := defaultGames.sealWords[chat.Id]; exists {
+		defaultGames.mu.Unlock()
+		_, _ = msg.Reply(b, "🦭 A SealWord game is already running here! Use /endgame to stop it.", nil)
+		return ext.EndGroups
+	}
+
+	mode := swSolo
+	inLobby := false
+	allowed := map[int64]string{user.Id: playerDisplayName(user)}
+
+	args := ctx.Args()[1:]
+	if len(args) > 0 {
+		switch strings.ToLower(args[0]) {
+		case "all":
+			mode = swAll
+		case "join":
+			mode = swFew
+			inLobby = true
+		case "solo":
+			mode = swSolo
+		}
+	}
+
+	// Support /sealword @user1 @user2 (or replying to someone) for few-players mode.
+	if msg.ReplyToMessage != nil && msg.ReplyToMessage.From != nil && !msg.ReplyToMessage.From.IsBot {
+		mode = swFew
+		allowed[msg.ReplyToMessage.From.Id] = playerDisplayName(msg.ReplyToMessage.From)
+	}
+	for _, ent := range msg.Entities {
+		if ent.Type == "text_mention" && ent.User != nil && !ent.User.IsBot {
+			mode = swFew
+			allowed[ent.User.Id] = playerDisplayName(ent.User)
+		}
+	}
+
+	target := sealWordTargets[defaultGames.randIntN(len(sealWordTargets))]
+	g := &sealWordGame{
+		chatID:   chat.Id,
+		hostID:   user.Id,
+		mode:     mode,
+		inLobby:  inLobby,
+		allowed:  allowed,
+		target:   target,
+		maxTries: 6,
+	}
+	defaultGames.sealWords[chat.Id] = g
+	defaultGames.mu.Unlock()
+
+	if inLobby {
+		text, kb := renderSealWordLobby(g)
+		sent, err := msg.Reply(b, text, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
+		if err != nil {
+			defaultGames.mu.Lock()
+			delete(defaultGames.sealWords, chat.Id)
+			defaultGames.mu.Unlock()
+			return ext.EndGroups
+		}
+		defaultGames.mu.Lock()
+		g.messageID = sent.MessageId
+		defaultGames.mu.Unlock()
+		return ext.EndGroups
+	}
+
+	sent, err := msg.Reply(b, renderSealWordBoard(g), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	if err != nil {
+		defaultGames.mu.Lock()
+		delete(defaultGames.sealWords, chat.Id)
+		defaultGames.mu.Unlock()
+		return ext.EndGroups
+	}
+	defaultGames.mu.Lock()
+	g.messageID = sent.MessageId
+	defaultGames.mu.Unlock()
+	return ext.EndGroups
+}
+
+func (m *gamesManager) processSealWordGuess(chatID, userID int64, userName, rawGuess string) (handled bool, editText string, doneMsg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	g, ok := m.sealWords[chatID]
+	if !ok || g.inLobby {
+		return false, "", ""
+	}
+	if g.mode != swAll {
+		if _, allowed := g.allowed[userID]; !allowed {
+			return false, "", ""
+		}
+	}
+
+	word := strings.ToLower(strings.TrimSpace(rawGuess))
+	if len(word) != 5 || strings.HasPrefix(word, "/") || !isValidEnglishWord(word) {
+		return false, "", ""
+	}
+
+	tiles := evaluateSealWordGuess(word, g.target)
+	g.guesses = append(g.guesses, sealWordGuess{word: word, tiles: tiles, by: userName})
+
+	if word == g.target {
+		board := renderSealWordBoard(g)
+		delete(m.sealWords, chatID)
+		crew.RecordGameWin(chatID, userID, userName, "", "sealword", g.target)
+		return true, board, fmt.Sprintf("🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in %d/%d tries!", html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), g.maxTries)
+	}
+	if len(g.guesses) >= g.maxTries {
+		board := renderSealWordBoard(g)
+		delete(m.sealWords, chatID)
+		return true, board, fmt.Sprintf("🌊 <b>SEALWORD OVER!</b>\n\nOut of tries! The word was <code>%s</code>.", strings.ToUpper(g.target))
+	}
+	return true, renderSealWordBoard(g), ""
+}
+
+func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
+	query, ok := callbackQueryFromContext(ctx)
+	if !ok || query == nil {
+		return ext.EndGroups
+	}
+	decoded, ok := decodeCallbackData(query.Data, "game_sw")
+	if !ok {
+		return answerInvalidCallback(b, ctx, query)
+	}
+	action, _ := decoded.Field("a")
+	chatStr, _ := decoded.Field("c")
+	chatID, err := strconv.ParseInt(chatStr, 10, 64)
+	if err != nil {
+		return answerInvalidCallback(b, ctx, query)
+	}
+
+	defaultGames.mu.Lock()
+	g, exists := defaultGames.sealWords[chatID]
+	if !exists || !g.inLobby {
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This SealWord lobby is closed."})
+		return ext.EndGroups
+	}
+
+	switch action {
+	case "join":
+		if _, already := g.allowed[query.From.Id]; already {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "You're already in!"})
+			return ext.EndGroups
+		}
+		if len(g.allowed) >= 4 {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Lobby is full (max 4)!"})
+			return ext.EndGroups
+		}
+		g.allowed[query.From.Id] = playerDisplayName(&query.From)
+		text, kb := renderSealWordLobby(g)
+		msgID := g.messageID
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🦭 Joined SealWord!"})
+		editGameMessage(b, chatID, msgID, text, &kb)
+	case "start":
+		if query.From.Id != g.hostID {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Only the host can start!"})
+			return ext.EndGroups
+		}
+		g.inLobby = false
+		board := renderSealWordBoard(g)
+		msgID := g.messageID
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🦭 SealWord started!"})
+		editGameMessage(b, chatID, msgID, board, nil)
+	default:
+		defaultGames.mu.Unlock()
+	}
+	return ext.EndGroups
+}
+
+// ---------- Catch the Fish ----------
+
+func (moduleStruct) cmdFishRush(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil {
+		return ext.EndGroups
+	}
+	msg, chat := ctx.EffectiveMessage, ctx.EffectiveChat
+	if !isGroupChat(chat) {
+		_, _ = msg.Reply(b, "🐟 Fish Rush can only be played in groups!", nil)
+		return ext.EndGroups
+	}
+
+	defaultGames.mu.Lock()
+	if _, exists := defaultGames.fishRushes[chat.Id]; exists {
+		defaultGames.mu.Unlock()
+		_, _ = msg.Reply(b, "🐟 A Fish Rush round is already active here!", nil)
+		return ext.EndGroups
+	}
+	g := &fishRushGame{
+		id:     strconv.FormatInt(time.Now().UnixNano(), 36),
+		chatID: chat.Id,
+	}
+	defaultGames.fishRushes[chat.Id] = g
+	defaultGames.mu.Unlock()
+
+	sent, err := msg.Reply(b, "🌊 <b>Watch the surface...</b>\n<i>Get ready to catch the fish!</i>", &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	if err != nil {
+		defaultGames.mu.Lock()
+		delete(defaultGames.fishRushes, chat.Id)
+		defaultGames.mu.Unlock()
+		return ext.EndGroups
+	}
+
+	defaultGames.mu.Lock()
+	g.messageID = sent.MessageId
+	wait := time.Duration(2+defaultGames.randIntN(4)) * time.Second
+	defaultGames.mu.Unlock()
+
+	time.AfterFunc(wait, func() {
+		defaultGames.mu.Lock()
+		cur, ok := defaultGames.fishRushes[chat.Id]
+		if !ok || cur != g {
+			defaultGames.mu.Unlock()
+			return
+		}
+		cur.ready = true
+		defaultGames.mu.Unlock()
+
+		kb := gotgbot.InlineKeyboardMarkup{
+			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+				{{Text: "🐟 CATCH!", CallbackData: encodeCallbackData("game_fr", map[string]string{"c": strconv.FormatInt(chat.Id, 10), "id": g.id})}},
+			},
+		}
+		editGameMessage(b, chat.Id, g.messageID, "🐟 <b>A GOLDEN FISH SURFACED!</b>\n\nTap the button first!", &kb)
+	})
+
+	return ext.EndGroups
+}
+
+func (moduleStruct) cbFishRush(b *gotgbot.Bot, ctx *ext.Context) error {
+	query, ok := callbackQueryFromContext(ctx)
+	if !ok || query == nil {
+		return ext.EndGroups
+	}
+	decoded, ok := decodeCallbackData(query.Data, "game_fr")
+	if !ok {
+		return answerInvalidCallback(b, ctx, query)
+	}
+	chatStr, _ := decoded.Field("c")
+	id, _ := decoded.Field("id")
+	chatID, err := strconv.ParseInt(chatStr, 10, 64)
+	if err != nil {
+		return answerInvalidCallback(b, ctx, query)
+	}
+
+	defaultGames.mu.Lock()
+	g, exists := defaultGames.fishRushes[chatID]
+	if !exists || g.id != id || !g.ready || g.winnerID != 0 {
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Too late — the fish swam away!"})
+		return ext.EndGroups
+	}
+	g.winnerID = query.From.Id
+	msgID := g.messageID
+	delete(defaultGames.fishRushes, chatID)
+	defaultGames.mu.Unlock()
+
+	winner := playerDisplayName(&query.From)
+	crew.RecordGameWin(chatID, query.From.Id, winner, query.From.Username, "fishrush", "")
+	_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🐟 Caught it!"})
+	editGameMessage(b, chatID, msgID, fmt.Sprintf("🏆 <b>%s</b> caught the fish first! Quickest flippers in the harbour.", html.EscapeString(winner)), nil)
+	return ext.EndGroups
+}
+
+// ---------- Shared Input & /endgame ----------
+
+func (moduleStruct) handleGameInput(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.ContinueGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if user.IsBot || !isGroupChat(chat) || strings.TrimSpace(msg.Text) == "" {
+		return ext.ContinueGroups
+	}
+
+	if handled, editText, winMsg := defaultGames.processLetterTideWord(chat.Id, user.Id, msg.Text); handled {
+		defaultGames.mu.Lock()
+		var msgID int64
+		if g, ok := defaultGames.letterTides[chat.Id]; ok {
+			msgID = g.messageID
+			defaultGames.scheduleLetterTideTurnTimeoutLocked(b, g)
+		}
+		defaultGames.mu.Unlock()
+		if editText != "" && msgID != 0 {
+			editGameMessage(b, chat.Id, msgID, editText, nil)
+		}
+		if winMsg != "" {
+			_, _ = b.SendMessage(chat.Id, winMsg, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		}
+		return ext.ContinueGroups
+	}
+
+	// Only treat as SealWord guess if it's a 5-letter word.
+	defaultGames.mu.Lock()
+	var swMsgID int64
+	if sw, ok := defaultGames.sealWords[chat.Id]; ok {
+		swMsgID = sw.messageID
+	}
+	defaultGames.mu.Unlock()
+
+	if handled, editText, doneMsg := defaultGames.processSealWordGuess(chat.Id, user.Id, playerDisplayName(user), msg.Text); handled {
+		if editText != "" && swMsgID != 0 {
+			editGameMessage(b, chat.Id, swMsgID, editText, nil)
+		}
+		if doneMsg != "" {
+			_, _ = msg.Reply(b, doneMsg, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		}
+	}
+
+	return ext.ContinueGroups
+}
+
+func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if !isGroupChat(chat) {
+		return ext.EndGroups
+	}
+
+	isAdmin := chat_status.IsUserAdmin(b, chat.Id, user.Id)
+	defaultGames.mu.Lock()
+	stopped := false
+	if g, ok := defaultGames.letterTides[chat.Id]; ok && (isAdmin || g.hostID == user.Id) {
+		if g.timer != nil {
+			g.timer.Stop()
+		}
+		if g.lobbyTimer != nil {
+			g.lobbyTimer.Stop()
+		}
+		delete(defaultGames.letterTides, chat.Id)
+		stopped = true
+	}
+	if g, ok := defaultGames.sealWords[chat.Id]; ok && (isAdmin || g.hostID == user.Id) {
+		if g.lobbyTmr != nil {
+			g.lobbyTmr.Stop()
+		}
+		delete(defaultGames.sealWords, chat.Id)
+		stopped = true
+	}
+	if _, ok := defaultGames.fishRushes[chat.Id]; ok && isAdmin {
+		delete(defaultGames.fishRushes, chat.Id)
+		stopped = true
+	}
+	defaultGames.mu.Unlock()
+
+	if stopped {
+		_, _ = msg.Reply(b, "⚓ Active game ended. Harbour cleared!", nil)
+	} else {
+		_, _ = msg.Reply(b, "🐟 No active game you can end right now.", nil)
+	}
+	return ext.EndGroups
+}
+
+func init() {
+	RegisterLegacyModule("Games", 280, LoadGames)
+}

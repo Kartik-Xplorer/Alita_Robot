@@ -32,6 +32,7 @@ import (
 	"github.com/divkix/Alita_Robot/alita/config"
 	"github.com/divkix/Alita_Robot/alita/db"
 	"github.com/divkix/Alita_Robot/alita/db/chats"
+	"github.com/divkix/Alita_Robot/alita/db/crew"
 	dbmonitoring "github.com/divkix/Alita_Robot/alita/db/monitoring"
 	"github.com/divkix/Alita_Robot/alita/digest"
 	"github.com/divkix/Alita_Robot/alita/i18n"
@@ -663,7 +664,10 @@ func defaultServiceDeps(deps Deps) Deps {
 // shutdown and module-loading fields of Deps.
 func defaultLifecycleDeps(cfg *config.Config, deps Deps) Deps {
 	if deps.RegisterFlusher == nil {
-		deps.RegisterFlusher = stats.RegisterFlusher
+		deps.RegisterFlusher = func() {
+			stats.RegisterFlusher()
+			crew.RegisterFlusher()
+		}
 	}
 	if deps.RegisterBotSchedulers == nil {
 		deps.RegisterBotSchedulers = func(b *gotgbot.Bot) {
@@ -692,6 +696,10 @@ func defaultLifecycleDeps(cfg *config.Config, deps Deps) Deps {
 				{Name: "federation walks drain", Handler: func(ctx context.Context) error {
 					log.Info("[Shutdown] Draining federation walks...")
 					return modules.DrainFederationWalksContext(ctx)
+				}},
+				{Name: "crew stats flush", Handler: func(ctx context.Context) error {
+					log.Info("[Shutdown] Flushing crew stats counters...")
+					return crew.FlushContext(ctx)
 				}},
 			}
 		}

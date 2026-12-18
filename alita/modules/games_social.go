@@ -31,15 +31,29 @@ var gamesSocialModule = moduleStruct{
 // --- Sea Duel ---
 
 type duelGame struct {
-	id         string
-	chatID     int64
-	messageID  int64
-	p1         gamePlayer
-	p2         gamePlayer // id == 0 means open challenge anyone can accept
-	stake      int64
-	p1Move     string
-	p2Move     string
-	expiryTmr  *time.Timer
+	id          string
+	chatID      int64
+	messageID   int64
+	p1          gamePlayer
+	p2          gamePlayer // id == 0 means open challenge anyone can accept
+	stake       int64
+	p1HP        int
+	p2HP        int
+	round       int
+	p1Move      string
+	p2Move      string
+	p1LastMove  string
+	p2LastMove  string
+	lastSummary string
+	expiryTmr   *time.Timer
+}
+
+type heistGame struct {
+	chatID    int64
+	hostID    int64
+	messageID int64
+	players   []gamePlayer
+	tmr       *time.Timer
 }
 
 // --- Word Chain ---
@@ -70,17 +84,68 @@ type spyGame struct {
 	phase     spyPhase
 	players   []gamePlayer
 	spyID     int64
-	location  string
+	theme     string
+	word      string
 	votes     map[int64]int64 // voterID -> suspectID
 	lobbyTmr  *time.Timer
 	idleTmr   *time.Timer
 }
 
-var spyLocations = []string{
-	"Submarine", "Coral Reef", "Lighthouse", "Harbour Cafe", "Cruise Ship",
-	"Aquarium", "Pirate Cove", "Kelp Forest", "Fishing Pier", "Sea Lab",
-	"Iceberg Station", "Cargo Freighter", "Sunken Temple", "Beach Resort",
-	"Coast Guard Deck", "Pearl Market", "Deep Trench Pod", "Yacht Club",
+type spyPrompt struct {
+	theme string
+	word  string
+}
+
+var spyPrompts = []spyPrompt{
+	// Ocean & Places
+	{theme: "Ocean & Harbour", word: "Submarine"},
+	{theme: "Ocean & Harbour", word: "Coral Reef"},
+	{theme: "Ocean & Harbour", word: "Lighthouse"},
+	{theme: "Ocean & Harbour", word: "Cruise Ship"},
+	{theme: "Ocean & Harbour", word: "Aquarium"},
+	{theme: "Ocean & Harbour", word: "Sunken Temple"},
+	// Food & Drinks
+	{theme: "Food & Drinks", word: "Sushi"},
+	{theme: "Food & Drinks", word: "Pizza"},
+	{theme: "Food & Drinks", word: "Espresso"},
+	{theme: "Food & Drinks", word: "Ice Cream"},
+	{theme: "Food & Drinks", word: "Ramen"},
+	{theme: "Food & Drinks", word: "Taco"},
+	// Animals
+	{theme: "Animals", word: "Dolphin"},
+	{theme: "Animals", word: "Octopus"},
+	{theme: "Animals", word: "Penguin"},
+	{theme: "Animals", word: "Chameleon"},
+	{theme: "Animals", word: "Flamingo"},
+	{theme: "Animals", word: "Panda"},
+	// Professions
+	{theme: "Professions", word: "Astronaut"},
+	{theme: "Professions", word: "Chef"},
+	{theme: "Professions", word: "Detective"},
+	{theme: "Professions", word: "Firefighter"},
+	{theme: "Professions", word: "Pilot"},
+	{theme: "Professions", word: "Surgeon"},
+	// Everyday Places
+	{theme: "Places", word: "Airport"},
+	{theme: "Places", word: "Cinema"},
+	{theme: "Places", word: "Library"},
+	{theme: "Places", word: "Hospital"},
+	{theme: "Places", word: "Coffee Shop"},
+	{theme: "Places", word: "Gym"},
+	// Tech & Objects
+	{theme: "Tech & Gadgets", word: "Headphones"},
+	{theme: "Tech & Gadgets", word: "Keyboard"},
+	{theme: "Tech & Gadgets", word: "Satellite"},
+	{theme: "Tech & Gadgets", word: "Drone"},
+	{theme: "Tech & Gadgets", word: "Smartphone"},
+	{theme: "Tech & Gadgets", word: "Camera"},
+	// Sports & Games
+	{theme: "Sports & Games", word: "Chess"},
+	{theme: "Sports & Games", word: "Surfing"},
+	{theme: "Sports & Games", word: "Basketball"},
+	{theme: "Sports & Games", word: "Tennis"},
+	{theme: "Sports & Games", word: "Archery"},
+	{theme: "Sports & Games", word: "Bowling"},
 }
 
 type whisperEntry struct {
@@ -98,6 +163,7 @@ type socialGamesManager struct {
 	duels    map[string]*duelGame // key: duel ID
 	chains   map[int64]*wordChainGame
 	spies    map[int64]*spyGame
+	heists   map[int64]*heistGame
 	whispers map[string]*whisperEntry
 	randIntN func(int) int
 }
@@ -107,6 +173,7 @@ func newSocialGamesManager() *socialGamesManager {
 		duels:    make(map[string]*duelGame),
 		chains:   make(map[int64]*wordChainGame),
 		spies:    make(map[int64]*spyGame),
+		heists:   make(map[int64]*heistGame),
 		whispers: make(map[string]*whisperEntry),
 		randIntN: rand.IntN,
 	}
@@ -114,15 +181,17 @@ func newSocialGamesManager() *socialGamesManager {
 
 var defaultSocialGames = newSocialGamesManager()
 
-// LoadGamesSocial registers /duel, /chain, /spy, /whisper, and their callbacks/watchers.
+// LoadGamesSocial registers /duel, /chain, /spy, /heist, /whisper, and their callbacks/watchers.
 func LoadGamesSocial(dispatcher *ext.Dispatcher) {
 	dispatcher.AddHandler(handlers.NewCommand("duel", gamesSocialModule.cmdDuel))
 	dispatcher.AddHandler(handlers.NewCommand("chain", gamesSocialModule.cmdChain))
 	dispatcher.AddHandler(handlers.NewCommand("spy", gamesSocialModule.cmdSpy))
+	dispatcher.AddHandler(handlers.NewCommand("heist", gamesSocialModule.cmdHeist))
 	dispatcher.AddHandler(handlers.NewCommand("whisper", gamesSocialModule.cmdWhisper))
 
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_duel"), gamesSocialModule.cbDuel))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_spy"), gamesSocialModule.cbSpy))
+	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_heist"), gamesSocialModule.cbHeist))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_wh"), gamesSocialModule.cbWhisper))
 
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Text, gamesSocialModule.handleSocialInput), gamesSocialModule.handlerGroup)
@@ -139,6 +208,10 @@ func duelMoveLabel(move string) string {
 		return "🛡️ Shield"
 	case "net":
 		return "🕸️ Net"
+	case "trident":
+		return "🔱 Trident"
+	case "wave":
+		return "🌊 Wave"
 	default:
 		return move
 	}
@@ -148,12 +221,42 @@ func resolveDuelWinner(m1, m2 string) int {
 	if m1 == m2 {
 		return 0
 	}
-	if (m1 == "cannon" && m2 == "net") ||
-		(m1 == "net" && m2 == "shield") ||
-		(m1 == "shield" && m2 == "cannon") {
-		return 1
+	// 5-way symmetric Ocean RPS: each move beats 2 and loses to 2.
+	// Cannon > Net, Trident | Shield > Cannon, Wave | Net > Shield, Wave
+	// Trident > Shield, Net | Wave > Cannon, Trident
+	switch m1 {
+	case "cannon":
+		if m2 == "net" || m2 == "trident" {
+			return 1
+		}
+	case "shield":
+		if m2 == "cannon" || m2 == "wave" {
+			return 1
+		}
+	case "net":
+		if m2 == "shield" || m2 == "wave" {
+			return 1
+		}
+	case "trident":
+		if m2 == "shield" || m2 == "net" {
+			return 1
+		}
+	case "wave":
+		if m2 == "cannon" || m2 == "trident" {
+			return 1
+		}
 	}
 	return 2
+}
+
+func formatDuelHearts(hp int) string {
+	if hp < 0 {
+		hp = 0
+	}
+	if hp > 3 {
+		hp = 3
+	}
+	return strings.Repeat("❤️", hp) + strings.Repeat("🖤", 3-hp)
 }
 
 func renderDuelText(d *duelGame) string {
@@ -169,11 +272,19 @@ func renderDuelText(d *duelGame) string {
 	if d.p2Move != "" {
 		p2Status = "✅"
 	}
+	summary := ""
+	if d.lastSummary != "" {
+		summary = "\n\n" + d.lastSummary
+	}
 	return fmt.Sprintf(
-		"⚔️ <b>SEA DUEL</b> · <i>%d pts</i>\n\n"+
-			"%s <b>%s</b>  vs  %s %s\n\n"+
-			"<i>Pick secretly: Cannon &gt; Net &gt; Shield &gt; Cannon</i>",
-		d.stake, p1Status, html.EscapeString(d.p1.name), opp, p2Status,
+		"⚔️ <b>SEA DUEL — Round %d</b> · <i>%d pts</i>\n\n"+
+			"%s <b>%s</b> %s\n"+
+			"%s %s %s%s\n\n"+
+			"<i>5 moves · 3 HP · No repeating your previous move!</i>",
+		d.round, d.stake,
+		p1Status, html.EscapeString(d.p1.name), formatDuelHearts(d.p1HP),
+		p2Status, opp, formatDuelHearts(d.p2HP),
+		summary,
 	)
 }
 
@@ -184,6 +295,10 @@ func renderDuelKeyboard(d *duelGame) gotgbot.InlineKeyboardMarkup {
 				{Text: "💣 Cannon", CallbackData: encodeCallbackData("game_duel", map[string]string{"id": d.id, "m": "cannon"})},
 				{Text: "🛡️ Shield", CallbackData: encodeCallbackData("game_duel", map[string]string{"id": d.id, "m": "shield"})},
 				{Text: "🕸️ Net", CallbackData: encodeCallbackData("game_duel", map[string]string{"id": d.id, "m": "net"})},
+			},
+			{
+				{Text: "🔱 Trident", CallbackData: encodeCallbackData("game_duel", map[string]string{"id": d.id, "m": "trident"})},
+				{Text: "🌊 Wave", CallbackData: encodeCallbackData("game_duel", map[string]string{"id": d.id, "m": "wave"})},
 			},
 		},
 	}
@@ -231,6 +346,9 @@ func (moduleStruct) cmdDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 		p1:     gamePlayer{id: sender.Id, name: playerDisplayName(sender)},
 		p2:     p2,
 		stake:  stake,
+		p1HP:   3,
+		p2HP:   3,
+		round:  1,
 	}
 
 	defaultSocialGames.mu.Lock()
@@ -252,7 +370,7 @@ func (moduleStruct) cmdDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 	defaultSocialGames.mu.Lock()
 	if cur, ok := defaultSocialGames.duels[d.id]; ok && cur == d {
 		d.messageID = sent.MessageId
-		d.expiryTmr = time.AfterFunc(45*time.Second, func() {
+		d.expiryTmr = time.AfterFunc(90*time.Second, func() {
 			defaultSocialGames.mu.Lock()
 			cur, exists := defaultSocialGames.duels[d.id]
 			if !exists {
@@ -280,7 +398,7 @@ func (moduleStruct) cbDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	id, _ := decoded.Field("id")
 	move, _ := decoded.Field("m")
-	if move != "cannon" && move != "shield" && move != "net" {
+	if move != "cannon" && move != "shield" && move != "net" && move != "trident" && move != "wave" {
 		return answerInvalidCallback(b, ctx, query)
 	}
 
@@ -296,11 +414,21 @@ func (moduleStruct) cbDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 	uname := playerDisplayName(&query.From)
 	switch {
 	case uid == d.p1.id:
+		if d.p1LastMove != "" && move == d.p1LastMove {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: fmt.Sprintf("You used %s last round — pick a different move!", duelMoveLabel(move))})
+			return ext.EndGroups
+		}
 		d.p1Move = move
 	case d.p2.id == 0:
 		d.p2 = gamePlayer{id: uid, name: uname}
 		d.p2Move = move
 	case uid == d.p2.id:
+		if d.p2LastMove != "" && move == d.p2LastMove {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: fmt.Sprintf("You used %s last round — pick a different move!", duelMoveLabel(move))})
+			return ext.EndGroups
+		}
 		d.p2Move = move
 	default:
 		defaultSocialGames.mu.Unlock()
@@ -309,37 +437,68 @@ func (moduleStruct) cbDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 
 	if d.p1Move != "" && d.p2Move != "" {
-		if d.expiryTmr != nil {
-			d.expiryTmr.Stop()
-		}
-		delete(defaultSocialGames.duels, id)
 		res := resolveDuelWinner(d.p1Move, d.p2Move)
-		msgID := d.messageID
-		chatID := d.chatID
-		p1, p2 := d.p1, d.p2
 		m1, m2 := d.p1Move, d.p2Move
-		stake := d.stake
-		defaultSocialGames.mu.Unlock()
+		d.p1LastMove = m1
+		d.p2LastMove = m2
+		d.p1Move = ""
+		d.p2Move = ""
 
-		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "⚔️ Locked in!"})
-		var outcome string
 		switch res {
 		case 1:
-			crew.RecordDuelWin(chatID, p1.id, p1.name, "", stake)
-			outcome = fmt.Sprintf("🏆 <b>%s</b> wins +%d Harbour Points!", html.EscapeString(p1.name), stake)
+			d.p2HP--
+			d.lastSummary = fmt.Sprintf("💥 R%d: %s (%s) hits %s (%s)!", d.round, html.EscapeString(d.p1.name), duelMoveLabel(m1), html.EscapeString(d.p2.name), duelMoveLabel(m2))
 		case 2:
-			crew.RecordDuelWin(chatID, p2.id, p2.name, "", stake)
-			outcome = fmt.Sprintf("🏆 <b>%s</b> wins +%d Harbour Points!", html.EscapeString(p2.name), stake)
+			d.p1HP--
+			d.lastSummary = fmt.Sprintf("💥 R%d: %s (%s) hits %s (%s)!", d.round, html.EscapeString(d.p2.name), duelMoveLabel(m2), html.EscapeString(d.p1.name), duelMoveLabel(m1))
 		default:
-			outcome = "🤝 <b>Draw!</b> Both sailors chose the same move."
+			d.lastSummary = fmt.Sprintf("🤝 R%d: Both chose %s — clash!", d.round, duelMoveLabel(m1))
 		}
-		finalText := fmt.Sprintf(
-			"⚔️ <b>SEA DUEL RESULT</b>\n\n%s: %s\n%s: %s\n\n%s",
-			html.EscapeString(p1.name), duelMoveLabel(m1),
-			html.EscapeString(p2.name), duelMoveLabel(m2),
-			outcome,
-		)
-		editGameMessage(b, chatID, msgID, finalText, nil)
+
+		if d.p1HP <= 0 || d.p2HP <= 0 {
+			if d.expiryTmr != nil {
+				d.expiryTmr.Stop()
+			}
+			delete(defaultSocialGames.duels, id)
+			msgID := d.messageID
+			chatID := d.chatID
+			p1, p2 := d.p1, d.p2
+			p1HP, p2HP := d.p1HP, d.p2HP
+			stake := d.stake
+			summary := d.lastSummary
+			defaultSocialGames.mu.Unlock()
+
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "⚔️ Final blow!"})
+			var outcome string
+			if p2HP <= 0 {
+				crew.RecordDuelWin(chatID, p1.id, p1.name, "", stake)
+				outcome = fmt.Sprintf("🏆 <b>%s</b> wins +%d Harbour Points!", html.EscapeString(p1.name), stake)
+			} else {
+				crew.RecordDuelWin(chatID, p2.id, p2.name, "", stake)
+				outcome = fmt.Sprintf("🏆 <b>%s</b> wins +%d Harbour Points!", html.EscapeString(p2.name), stake)
+			}
+			finalText := fmt.Sprintf(
+				"⚔️ <b>SEA DUEL COMPLETE</b>\n\n%s %s\n%s %s\n\n%s\n%s",
+				html.EscapeString(p1.name), formatDuelHearts(p1HP),
+				html.EscapeString(p2.name), formatDuelHearts(p2HP),
+				summary, outcome,
+			)
+			editGameMessage(b, chatID, msgID, finalText, nil)
+			return ext.EndGroups
+		}
+
+		d.round++
+		if d.expiryTmr != nil {
+			d.expiryTmr.Reset(90 * time.Second)
+		}
+		text := renderDuelText(d)
+		kb := renderDuelKeyboard(d)
+		msgID := d.messageID
+		chatID := d.chatID
+		defaultSocialGames.mu.Unlock()
+
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "⚔️ Round resolved!"})
+		editGameMessage(b, chatID, msgID, text, &kb)
 		return ext.EndGroups
 	}
 
@@ -495,7 +654,7 @@ func renderSpyLobby(g *spyGame) (string, gotgbot.InlineKeyboardMarkup) {
 	}
 	text := fmt.Sprintf(
 		"🕵️ <b>DEEP SEA SPY — Lobby</b>\n\n"+
-			"1 player is secretly the <b>Spy</b>; everyone else shares a secret harbour location.\n"+
+			"Everyone gets the <b>Theme</b>, but only the Crew knows the <b>Secret Word</b> — the Spy has to blend in!\n"+
 			"<i>Roles are revealed privately via in-chat Whisper — no PM needed!</i>\n\n"+
 			"<b>Players (%d/10):</b>\n%s",
 		len(g.players), strings.Join(names, "\n"),
@@ -526,6 +685,15 @@ func renderSpyVoting(g *spyGame) (string, gotgbot.InlineKeyboardMarkup) {
 			{
 				Text:         fmt.Sprintf("Vote: %s (%d)", p.name, countVotesFor(g.votes, p.id)),
 				CallbackData: encodeCallbackData("game_spy", map[string]string{"a": "vote", "c": strconv.FormatInt(g.chatID, 10), "t": strconv.FormatInt(p.id, 10)}),
+			},
+		})
+	}
+	if len(g.votes) >= 2 {
+		rows = append(rows, []gotgbot.InlineKeyboardButton{
+			{
+				Text:         "✅ Finish Voting Now",
+				Style:        "success",
+				CallbackData: encodeCallbackData("game_spy", map[string]string{"a": "finish", "c": strconv.FormatInt(g.chatID, 10)}),
 			},
 		})
 	}
@@ -658,8 +826,9 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 		g.phase = spyVoting
 		spy := g.players[defaultSocialGames.randIntN(len(g.players))]
 		g.spyID = spy.id
-		g.location = spyLocations[defaultSocialGames.randIntN(len(spyLocations))]
-		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
+		picked := spyPrompts[defaultSocialGames.randIntN(len(spyPrompts))]
+		g.theme = picked.theme
+		g.word = picked.word
 		msgID := g.messageID
 		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
 		text, kb := renderSpyVoting(g)
@@ -689,15 +858,76 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 			})
 			return ext.EndGroups
 		}
-		alertText := fmt.Sprintf("📍 Location: %s\n\nFind the Spy among the crew!", g.location)
+		alertText := fmt.Sprintf("🎯 Theme: %s\n🔑 Secret Word: %s\n\nFind the Spy among the crew!", g.theme, g.word)
 		if query.From.Id == g.spyID {
-			alertText = "🕵️ YOU ARE THE SPY!\n\nBlend in with the crew and don't get caught!"
+			alertText = fmt.Sprintf("🕵️ YOU ARE THE SPY!\n\n🎯 Theme: %s\n🔑 Secret Word: ???\n\nBlend in and figure it out!", g.theme)
 		}
 		defaultSocialGames.mu.Unlock()
 		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{
 			Text:      alertText,
 			ShowAlert: true,
 		})
+
+	case "finish":
+		if g.phase != spyVoting {
+			defaultSocialGames.mu.Unlock()
+			return ext.EndGroups
+		}
+		if query.From.Id != g.hostID && !chat_status.IsUserAdmin(b, chatID, query.From.Id) {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Only the host or an admin can end voting early!"})
+			return ext.EndGroups
+		}
+		if len(g.votes) < 2 {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Need at least 2 votes first!"})
+			return ext.EndGroups
+		}
+		if g.idleTmr != nil {
+			g.idleTmr.Stop()
+		}
+		var topSuspect gamePlayer
+		topCount := -1
+		for _, p := range g.players {
+			c := countVotesFor(g.votes, p.id)
+			if c > topCount {
+				topCount = c
+				topSuspect = p
+			}
+		}
+		var spyPlayer gamePlayer
+		for _, p := range g.players {
+			if p.id == g.spyID {
+				spyPlayer = p
+				break
+			}
+		}
+		theme := g.theme
+		word := g.word
+		msgID := g.messageID
+		players := append([]gamePlayer(nil), g.players...)
+		delete(defaultSocialGames.spies, chatID)
+		defaultSocialGames.mu.Unlock()
+
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🗳️ Voting closed!"})
+		if topSuspect.id == spyPlayer.id {
+			for _, p := range players {
+				if p.id != spyPlayer.id {
+					crew.RecordBonusPoints(chatID, p.id, p.name, "", 40, true)
+				}
+			}
+			editGameMessage(b, chatID, msgID, fmt.Sprintf(
+				"🎉 <b>CREW WINS!</b>\n\n🕵️ <b>%s</b> was caught as the Spy!\n🎯 Theme: <b>%s</b> · 🔑 Word: <b>%s</b> (+40 pts to crew)",
+				html.EscapeString(spyPlayer.name), html.EscapeString(theme), html.EscapeString(word),
+			), nil)
+		} else {
+			crew.RecordBonusPoints(chatID, spyPlayer.id, spyPlayer.name, "", 60, true)
+			editGameMessage(b, chatID, msgID, fmt.Sprintf(
+				"🦈 <b>THE SPY ESCAPED!</b>\n\nYou voted out <b>%s</b>, but <b>%s</b> was the Spy!\n🎯 Theme: <b>%s</b> · 🔑 Word: <b>%s</b> (+60 pts to Spy)",
+				html.EscapeString(topSuspect.name), html.EscapeString(spyPlayer.name), html.EscapeString(theme), html.EscapeString(word),
+			), nil)
+		}
+		return ext.EndGroups
 
 	case "vote":
 		if g.phase != spyVoting {
@@ -745,7 +975,8 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 					break
 				}
 			}
-			loc := g.location
+			theme := g.theme
+			word := g.word
 			msgID := g.messageID
 			players := append([]gamePlayer(nil), g.players...)
 			delete(defaultSocialGames.spies, chatID)
@@ -759,14 +990,14 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 					}
 				}
 				editGameMessage(b, chatID, msgID, fmt.Sprintf(
-					"🎉 <b>CREW WINS!</b>\n\n🕵️ <b>%s</b> was caught as the Spy!\n📍 Location was: <b>%s</b> (+40 pts to crew)",
-					html.EscapeString(spyPlayer.name), html.EscapeString(loc),
+					"🎉 <b>CREW WINS!</b>\n\n🕵️ <b>%s</b> was caught as the Spy!\n🎯 Theme: <b>%s</b> · 🔑 Word: <b>%s</b> (+40 pts to crew)",
+					html.EscapeString(spyPlayer.name), html.EscapeString(theme), html.EscapeString(word),
 				), nil)
 			} else {
 				crew.RecordBonusPoints(chatID, spyPlayer.id, spyPlayer.name, "", 60, true)
 				editGameMessage(b, chatID, msgID, fmt.Sprintf(
-					"🦈 <b>THE SPY ESCAPED!</b>\n\nYou voted out <b>%s</b>, but <b>%s</b> was the Spy!\n📍 Location was: <b>%s</b> (+60 pts to Spy)",
-					html.EscapeString(topSuspect.name), html.EscapeString(spyPlayer.name), html.EscapeString(loc),
+					"🦈 <b>THE SPY ESCAPED!</b>\n\nYou voted out <b>%s</b>, but <b>%s</b> was the Spy!\n🎯 Theme: <b>%s</b> · 🔑 Word: <b>%s</b> (+60 pts to Spy)",
+					html.EscapeString(topSuspect.name), html.EscapeString(spyPlayer.name), html.EscapeString(theme), html.EscapeString(word),
 				), nil)
 			}
 			return ext.EndGroups
@@ -824,7 +1055,207 @@ func stopSocialGames(chatID, userID int64, isAdmin bool) bool {
 		delete(defaultSocialGames.spies, chatID)
 		stopped = true
 	}
+	if h, ok := defaultSocialGames.heists[chatID]; ok && (isAdmin || h.hostID == userID) {
+		if h.tmr != nil {
+			h.tmr.Stop()
+		}
+		delete(defaultSocialGames.heists, chatID)
+		stopped = true
+	}
 	return stopped
+}
+
+// ---------- /heist (Cooperative Crew Heist) ----------
+
+var heistRoles = []string{"Lookout", "Vault Cracker", "Submarine Driver", "Distraction Seal", "Sonar Tech", "Escape Diver", "Decoy Captain", "Loot Carrier"}
+
+func renderHeistLobby(h *heistGame) (string, gotgbot.InlineKeyboardMarkup) {
+	var names []string
+	for i, p := range h.players {
+		names = append(names, fmt.Sprintf("%d. %s", i+1, html.EscapeString(p.name)))
+	}
+	text := fmt.Sprintf(
+		"🏴‍☠️ <b>SUNKEN VAULT HEIST — Lobby</b>\n\n"+
+			"Rally a crew (`2–8` sailors) in 30s to raid the Sunken Vault!\n\n"+
+			"<b>Crew (%d/8):</b>\n%s",
+		len(h.players), strings.Join(names, "\n"),
+	)
+	kb := gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				{Text: "🏴‍☠️ Join Heist", Style: "primary", CallbackData: encodeCallbackData("game_heist", map[string]string{"a": "join", "c": strconv.FormatInt(h.chatID, 10)})},
+				{Text: "⚡ Launch Now", Style: "success", CallbackData: encodeCallbackData("game_heist", map[string]string{"a": "start", "c": strconv.FormatInt(h.chatID, 10)})},
+			},
+		},
+	}
+	return text, kb
+}
+
+func (m *socialGamesManager) resolveHeist(b *gotgbot.Bot, chatID int64) {
+	m.mu.Lock()
+	h, exists := m.heists[chatID]
+	if !exists {
+		m.mu.Unlock()
+		return
+	}
+	if h.tmr != nil {
+		h.tmr.Stop()
+	}
+	delete(m.heists, chatID)
+	players := append([]gamePlayer(nil), h.players...)
+	msgID := h.messageID
+	success := m.randIntN(100) < 70
+	basePayout := int64(30 + m.randIntN(46))
+	mvpIdx := 0
+	if len(players) > 0 {
+		mvpIdx = m.randIntN(len(players))
+	}
+	m.mu.Unlock()
+
+	if len(players) < 2 {
+		editGameMessage(b, chatID, msgID, "🏴‍☠️ <b>HEIST CANCELLED</b> — need at least 2 sailors to crack the Sunken Vault.", nil)
+		return
+	}
+
+	var lines []string
+	if success {
+		for i, p := range players {
+			role := heistRoles[i%len(heistRoles)]
+			pts := basePayout
+			tag := ""
+			if i == mvpIdx {
+				pts += 20
+				tag = " 🌟 MVP"
+			}
+			crew.RecordBonusPoints(chatID, p.id, p.name, "", pts, false)
+			lines = append(lines, fmt.Sprintf("• <b>%s</b> (%s)%s — +%d pts", html.EscapeString(p.name), role, tag, pts))
+		}
+		editGameMessage(b, chatID, msgID, fmt.Sprintf(
+			"💎 <b>VAULT CRACKED!</b>\n\nThe crew escaped with the treasure!\n\n%s",
+			strings.Join(lines, "\n"),
+		), nil)
+		return
+	}
+
+	for i, p := range players {
+		role := heistRoles[i%len(heistRoles)]
+		crew.RecordBonusPoints(chatID, p.id, p.name, "", 5, false)
+		lines = append(lines, fmt.Sprintf("• <b>%s</b> (%s) — +5 pts", html.EscapeString(p.name), role))
+	}
+	editGameMessage(b, chatID, msgID, fmt.Sprintf(
+		"🐙 <b>KRAKEN ALARM TRIGGERED!</b>\n\nThe crew swam for their lives (+5 consolation pts):\n\n%s",
+		strings.Join(lines, "\n"),
+	), nil)
+}
+
+func (moduleStruct) cmdHeist(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if !isGroupChat(chat) {
+		_, _ = msg.Reply(b, "🏴‍☠️ Heists can only be launched in group chats!", nil)
+		return ext.EndGroups
+	}
+
+	defaultSocialGames.mu.Lock()
+	if _, exists := defaultSocialGames.heists[chat.Id]; exists {
+		defaultSocialGames.mu.Unlock()
+		_, _ = msg.Reply(b, "🏴‍☠️ A Sunken Vault Heist is already recruiting here!", nil)
+		return ext.EndGroups
+	}
+	h := &heistGame{
+		chatID:  chat.Id,
+		hostID:  user.Id,
+		players: []gamePlayer{{id: user.Id, name: playerDisplayName(user)}},
+	}
+	defaultSocialGames.heists[chat.Id] = h
+	text, kb := renderHeistLobby(h)
+	defaultSocialGames.mu.Unlock()
+
+	sent, err := msg.Reply(b, text, &gotgbot.SendMessageOpts{
+		ParseMode:   formatting.HTML,
+		ReplyMarkup: kb,
+	})
+	if err != nil {
+		defaultSocialGames.mu.Lock()
+		delete(defaultSocialGames.heists, chat.Id)
+		defaultSocialGames.mu.Unlock()
+		return ext.EndGroups
+	}
+	defaultSocialGames.mu.Lock()
+	if cur, ok := defaultSocialGames.heists[chat.Id]; ok && cur == h {
+		h.messageID = sent.MessageId
+		h.tmr = time.AfterFunc(30*time.Second, func() {
+			defaultSocialGames.resolveHeist(b, chat.Id)
+		})
+	}
+	defaultSocialGames.mu.Unlock()
+	return ext.EndGroups
+}
+
+func (moduleStruct) cbHeist(b *gotgbot.Bot, ctx *ext.Context) error {
+	query, ok := callbackQueryFromContext(ctx)
+	if !ok || query == nil {
+		return ext.EndGroups
+	}
+	decoded, ok := decodeCallbackData(query.Data, "game_heist")
+	if !ok {
+		return answerInvalidCallback(b, ctx, query)
+	}
+	action, _ := decoded.Field("a")
+	chatStr, _ := decoded.Field("c")
+	chatID, err := strconv.ParseInt(chatStr, 10, 64)
+	if err != nil {
+		return answerInvalidCallback(b, ctx, query)
+	}
+
+	defaultSocialGames.mu.Lock()
+	h, exists := defaultSocialGames.heists[chatID]
+	if !exists {
+		defaultSocialGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This heist has already ended."})
+		return ext.EndGroups
+	}
+
+	switch action {
+	case "join":
+		for _, p := range h.players {
+			if p.id == query.From.Id {
+				defaultSocialGames.mu.Unlock()
+				_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "You're already in the crew!"})
+				return ext.EndGroups
+			}
+		}
+		if len(h.players) >= 8 {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Heist crew is full (max 8)!"})
+			return ext.EndGroups
+		}
+		h.players = append(h.players, gamePlayer{id: query.From.Id, name: playerDisplayName(&query.From)})
+		text, kb := renderHeistLobby(h)
+		msgID := h.messageID
+		defaultSocialGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🏴‍☠️ Joined the heist!"})
+		editGameMessage(b, chatID, msgID, text, &kb)
+	case "start":
+		if query.From.Id != h.hostID {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Only the host can launch early!"})
+			return ext.EndGroups
+		}
+		if len(h.players) < 2 {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Need at least 2 sailors!"})
+			return ext.EndGroups
+		}
+		defaultSocialGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "⚡ Launching heist!"})
+		defaultSocialGames.resolveHeist(b, chatID)
+	default:
+		defaultSocialGames.mu.Unlock()
+	}
+	return ext.EndGroups
 }
 
 // ---------- /whisper ----------

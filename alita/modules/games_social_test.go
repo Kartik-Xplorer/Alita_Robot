@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/divkix/Alita_Robot/alita/db/crew"
 )
@@ -13,11 +14,28 @@ import (
 func TestSocialGames_DuelChainKudosDaily(t *testing.T) {
 	t.Parallel()
 
-	if resolveDuelWinner("cannon", "net") != 1 || resolveDuelWinner("net", "shield") != 1 || resolveDuelWinner("shield", "cannon") != 1 {
-		t.Fatalf("unexpected duel RPS resolution")
+	if resolveDuelWinner("cannon", "net") != 1 || resolveDuelWinner("cannon", "trident") != 1 ||
+		resolveDuelWinner("shield", "cannon") != 1 || resolveDuelWinner("shield", "wave") != 1 ||
+		resolveDuelWinner("net", "shield") != 1 || resolveDuelWinner("net", "wave") != 1 ||
+		resolveDuelWinner("trident", "shield") != 1 || resolveDuelWinner("trident", "net") != 1 ||
+		resolveDuelWinner("wave", "cannon") != 1 || resolveDuelWinner("wave", "trident") != 1 {
+		t.Fatalf("unexpected 5-move duel RPS resolution")
 	}
-	if resolveDuelWinner("net", "cannon") != 2 || resolveDuelWinner("shield", "shield") != 0 {
-		t.Fatalf("unexpected duel loss/draw resolution")
+	if resolveDuelWinner("net", "cannon") != 2 || resolveDuelWinner("trident", "wave") != 2 || resolveDuelWinner("wave", "wave") != 0 {
+		t.Fatalf("unexpected 5-move duel loss/draw resolution")
+	}
+
+	// AFK store set / lookup / clear.
+	afk := newAFKStore()
+	afk.set(501, "Marina", "MarinaSea", "Grabbing coffee")
+	if e, _, ok := afk.getByUsername("@marinasea"); !ok || e.reason != "Grabbing coffee" {
+		t.Fatalf("expected AFK lookup by username, got ok=%v entry=%+v", ok, e)
+	}
+	if e, _, ok := afk.clearIfSet(501); !ok || e.userID != 501 {
+		t.Fatalf("expected AFK clear to succeed")
+	}
+	if _, _, ok := afk.getByID(501); ok {
+		t.Fatalf("expected AFK to be cleared")
 	}
 
 	if !isThankYouReply("Thanks!") || !isThankYouReply("🫡") || isThankYouReply("hello world") {
@@ -72,5 +90,50 @@ func TestSocialGames_DuelChainKudosDaily(t *testing.T) {
 	}
 	if alert, allowed, found := sg.readWhisper(w.id, 200); !found || !allowed || !strings.Contains(alert, "Meet at the lighthouse") {
 		t.Fatalf("expected recipient to read whisper, got found=%v allowed=%v alert=%q", found, allowed, alert)
+	}
+}
+
+func TestShipCard_And_SocialExtraHelpers(t *testing.T) {
+	t.Parallel()
+
+	pct, coupleName, verdict := computeShipScoreAndVerdict(1001, 2002, "Synqed", "SealedAgent")
+	if pct < 0 || pct > 100 || coupleName == "" || verdict == "" {
+		t.Fatalf("unexpected ship result: pct=%d couple=%q verdict=%q", pct, coupleName, verdict)
+	}
+	// Order-independent check
+	pct2, _, verdict2 := computeShipScoreAndVerdict(2002, 1001, "SealedAgent", "Synqed")
+	if pct != pct2 || verdict != verdict2 {
+		t.Fatalf("expected symmetric ship score/verdict, got (%d,%q) vs (%d,%q)", pct, verdict, pct2, verdict2)
+	}
+
+	pngBytes, err := renderShipPNG(
+		shipPerson{ID: 1001, Name: "Synqed"},
+		shipPerson{ID: 2002, Name: "SealedAgent"},
+		pct, coupleName, verdict,
+	)
+	if err != nil {
+		t.Fatalf("renderShipPNG failed: %v", err)
+	}
+	if len(pngBytes) < 1000 || string(pngBytes[:8]) != "\x89PNG\r\n\x1a\n" {
+		t.Fatalf("expected valid PNG output, got len=%d", len(pngBytes))
+	}
+
+	// Remind duration parsing
+	if d, ok := parseRemindDuration("10m"); !ok || d != 10*time.Minute {
+		t.Fatalf("expected 10m, got %v ok=%v", d, ok)
+	}
+	if _, ok := parseRemindDuration("1s"); ok {
+		t.Fatalf("expected 1s (<5s) to be rejected")
+	}
+	if _, ok := parseRemindDuration("48h"); ok {
+		t.Fatalf("expected 48h (>24h) to be rejected")
+	}
+
+	// Birthday DD-MM parsing
+	if day, month, ok := parseBirthdayArg("29-02"); !ok || day != 29 || month != 2 {
+		t.Fatalf("expected 29-02 to be valid leap-compatible date, got %d-%d ok=%v", day, month, ok)
+	}
+	if _, _, ok := parseBirthdayArg("31-04"); ok {
+		t.Fatalf("expected 31-04 to be rejected")
 	}
 }

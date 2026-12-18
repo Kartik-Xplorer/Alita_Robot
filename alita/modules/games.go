@@ -19,6 +19,7 @@ import (
 
 	"github.com/divkix/Alita_Robot/alita/db/crew"
 	"github.com/divkix/Alita_Robot/alita/utils/chat_status"
+	"github.com/divkix/Alita_Robot/alita/utils/extraction"
 	"github.com/divkix/Alita_Robot/alita/utils/formatting"
 )
 
@@ -550,7 +551,36 @@ func evaluateSealWordGuess(guess, target string) string {
 	return strings.Join(res, "")
 }
 
-func renderSealWordBoard(g *sealWordGame) string {
+func isFiveASCIIAlpha(word string) bool {
+	if len(word) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		if word[i] < 'a' || word[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func summarizeSealWordTiles(tiles string) (exact, wrongSpot, miss int) {
+	exact = strings.Count(tiles, "🟩")
+	wrongSpot = strings.Count(tiles, "🟨")
+	miss = strings.Count(tiles, "⬛")
+	return exact, wrongSpot, miss
+}
+
+func renderSealWordBoardKeyboard(chatID int64) gotgbot.InlineKeyboardMarkup {
+	return gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				{Text: "🏳️ Give Up (Reveal Word)", CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "giveup", "c": strconv.FormatInt(chatID, 10)})},
+			},
+		},
+	}
+}
+
+func renderSealWordBoard(g *sealWordGame, solved bool) string {
 	modeLabel := "Solo"
 	switch g.mode {
 	case swAll:
@@ -579,9 +609,33 @@ func renderSealWordBoard(g *sealWordGame) string {
 		rows = append(rows, "⬜⬜⬜⬜⬜")
 	}
 
+	var footer string
+	switch {
+	case solved && len(g.guesses) > 0:
+		last := g.guesses[len(g.guesses)-1]
+		guessWord := "guesses"
+		if len(g.guesses) == 1 {
+			guessWord = "guess"
+		}
+		footer = fmt.Sprintf(
+			"🎉 <b>CORRECT!</b> <code>%s</code> cracked in <b>%d %s</b> by <b>%s</b>!",
+			strings.ToUpper(g.target), len(g.guesses), guessWord, html.EscapeString(last.by),
+		)
+	case len(g.guesses) > 0:
+		last := g.guesses[len(g.guesses)-1]
+		exact, wrongSpot, miss := summarizeSealWordTiles(last.tiles)
+		footer = fmt.Sprintf(
+			"<b>Last word:</b> <code>%s</code> — <b>%d</b> right spot (🟩) · <b>%d</b> wrong spot (🟨) · <b>%d</b> miss (⬛)\n"+
+				"<i>Type another 5-letter English word to keep guessing! (Guesses: %d)</i>",
+			strings.ToUpper(last.word), exact, wrongSpot, miss, len(g.guesses),
+		)
+	default:
+		footer = "<i>Type any 5-letter English word to guess! (🟩 right spot · 🟨 wrong spot · ⬛ miss)</i>"
+	}
+
 	return fmt.Sprintf(
-		"🦭 <b>SEALWORD</b> · <i>%s</i>\n\n%s\n\n<i>Type any 5-letter English word to guess! (Guesses: %d)</i>",
-		modeLabel, strings.Join(rows, "\n"), len(g.guesses),
+		"🦭 <b>SEALWORD</b> · <i>%s</i>\n\n%s\n\n%s",
+		modeLabel, strings.Join(rows, "\n"), footer,
 	)
 }
 
@@ -622,6 +676,7 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		_, _ = msg.Reply(b, "🦭 A SealWord game is already running here! Use /endgame to stop it.", nil)
 		return ext.EndGroups
 	}
+	defaultGames.mu.Unlock()
 
 	mode := swSolo
 	inLobby := false
@@ -651,6 +706,14 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 			allowed[ent.User.Id] = playerDisplayName(ent.User)
 		}
 	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "@") {
+			if uid := extraction.GetUserId(b, arg); uid != 0 && uid != b.Id {
+				mode = swFew
+				allowed[uid] = arg
+			}
+		}
+	}
 
 	target := sealWordTargets[defaultGames.randIntN(len(sealWordTargets))]
 	g := &sealWordGame{
@@ -660,6 +723,13 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		inLobby: inLobby,
 		allowed: allowed,
 		target:  target,
+	}
+
+	defaultGames.mu.Lock()
+	if _, exists := defaultGames.sealWords[chat.Id]; exists {
+		defaultGames.mu.Unlock()
+		_, _ = msg.Reply(b, "🦭 A SealWord game is already running here! Use /endgame to stop it.", nil)
+		return ext.EndGroups
 	}
 	defaultGames.sealWords[chat.Id] = g
 	defaultGames.mu.Unlock()
@@ -679,7 +749,8 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 
-	sent, err := msg.Reply(b, renderSealWordBoard(g), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	kb := renderSealWordBoardKeyboard(chat.Id)
+	sent, err := msg.Reply(b, renderSealWordBoard(g, false), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
 	if err != nil {
 		defaultGames.mu.Lock()
 		delete(defaultGames.sealWords, chat.Id)
@@ -692,39 +763,114 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 	return ext.EndGroups
 }
 
-func (m *gamesManager) processSealWordGuess(chatID, userID int64, userName, rawGuess string) (handled bool, editText string, doneMsg string) {
+type sealWordInputResult struct {
+	accepted     bool
+	solved       bool
+	prevMsgID    int64
+	rejectReason string
+	boardText    string
+	doneMsg      string
+}
+
+func (m *gamesManager) processSealWordInput(chatID, userID int64, userName, rawGuess string) sealWordInputResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	g, ok := m.sealWords[chatID]
 	if !ok || g.inLobby {
-		return false, "", ""
+		return sealWordInputResult{}
 	}
 	if g.mode != swAll {
 		if _, allowed := g.allowed[userID]; !allowed {
-			return false, "", ""
+			return sealWordInputResult{}
 		}
 	}
 
 	word := strings.ToLower(strings.TrimSpace(rawGuess))
-	if len(word) != 5 || strings.HasPrefix(word, "/") || !isValidEnglishWord(word) {
-		return false, "", ""
+	if !isFiveASCIIAlpha(word) {
+		return sealWordInputResult{}
+	}
+
+	for _, prev := range g.guesses {
+		if prev.word == word {
+			return sealWordInputResult{
+				rejectReason: fmt.Sprintf("🦭 <code>%s</code> was already guessed! Try a new 5-letter word.", strings.ToUpper(word)),
+			}
+		}
+	}
+	if !isValidEnglishWord(word) {
+		return sealWordInputResult{
+			rejectReason: fmt.Sprintf("🦭 <code>%s</code> isn't in my English word list — try another 5-letter word!", strings.ToUpper(word)),
+		}
 	}
 
 	tiles := evaluateSealWordGuess(word, g.target)
 	g.guesses = append(g.guesses, sealWordGuess{word: word, tiles: tiles, by: userName})
+	prevMsgID := g.messageID
 
 	if word == g.target {
-		board := renderSealWordBoard(g)
+		board := renderSealWordBoard(g, true)
 		delete(m.sealWords, chatID)
 		crew.RecordGameWin(chatID, userID, userName, "", "sealword", g.target)
 		guessWord := "guesses"
 		if len(g.guesses) == 1 {
 			guessWord = "guess"
 		}
-		return true, board, fmt.Sprintf("🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!", html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), guessWord)
+		return sealWordInputResult{
+			accepted:  true,
+			solved:    true,
+			prevMsgID: prevMsgID,
+			boardText: board,
+			doneMsg: fmt.Sprintf(
+				"🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!",
+				html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), guessWord,
+			),
+		}
 	}
-	return true, renderSealWordBoard(g), ""
+	return sealWordInputResult{
+		accepted:  true,
+		prevMsgID: prevMsgID,
+		boardText: renderSealWordBoard(g, false),
+	}
+}
+
+func (m *gamesManager) processSealWordGuess(chatID, userID int64, userName, rawGuess string) (handled bool, editText string, doneMsg string) {
+	res := m.processSealWordInput(chatID, userID, userName, rawGuess)
+	return res.accepted, res.boardText, res.doneMsg
+}
+
+func (m *gamesManager) giveUpSealWord(chatID int64) (boardText string, msgID int64, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	g, exists := m.sealWords[chatID]
+	if !exists {
+		return "", 0, false
+	}
+	msgID = g.messageID
+	guessWord := "guesses"
+	if len(g.guesses) == 1 {
+		guessWord = "guess"
+	}
+	rowsText := ""
+	if len(g.guesses) > 0 {
+		var rows []string
+		startIdx := 0
+		if len(g.guesses) > 12 {
+			startIdx = len(g.guesses) - 12
+		}
+		for i := startIdx; i < len(g.guesses); i++ {
+			gs := g.guesses[i]
+			rows = append(rows, fmt.Sprintf("%s  <code>%s</code> <i>(%s)</i>", gs.tiles, strings.ToUpper(gs.word), html.EscapeString(gs.by)))
+		}
+		rowsText = "\n\n" + strings.Join(rows, "\n")
+	}
+	targetUpper := strings.ToUpper(g.target)
+	nGuesses := len(g.guesses)
+	delete(m.sealWords, chatID)
+	return fmt.Sprintf(
+		"🏳️ <b>SEALWORD ENDED</b>%s\n\nThe correct word was: <code>%s</code> (after %d %s).",
+		rowsText, targetUpper, nGuesses, guessWord,
+	), msgID, true
 }
 
 func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
@@ -745,7 +891,27 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	defaultGames.mu.Lock()
 	g, exists := defaultGames.sealWords[chatID]
-	if !exists || !g.inLobby {
+	if !exists {
+		defaultGames.mu.Unlock()
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This SealWord game is already finished."})
+		return ext.EndGroups
+	}
+
+	if action == "giveup" {
+		if query.From.Id != g.hostID && !chat_status.IsUserAdmin(b, chatID, query.From.Id) {
+			defaultGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Only the host or an admin can reveal the word!"})
+			return ext.EndGroups
+		}
+		defaultGames.mu.Unlock()
+		if endText, msgID, ended := defaultGames.giveUpSealWord(chatID); ended {
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🏳️ Word revealed!"})
+			editGameMessage(b, chatID, msgID, endText, nil)
+		}
+		return ext.EndGroups
+	}
+
+	if !g.inLobby {
 		defaultGames.mu.Unlock()
 		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "This SealWord lobby is closed."})
 		return ext.EndGroups
@@ -776,11 +942,12 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 		g.inLobby = false
-		board := renderSealWordBoard(g)
+		board := renderSealWordBoard(g, false)
+		boardKb := renderSealWordBoardKeyboard(chatID)
 		msgID := g.messageID
 		defaultGames.mu.Unlock()
 		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🦭 SealWord started!"})
-		editGameMessage(b, chatID, msgID, board, nil)
+		editGameMessage(b, chatID, msgID, board, &boardKb)
 	default:
 		defaultGames.mu.Unlock()
 	}
@@ -909,20 +1076,49 @@ func (moduleStruct) handleGameInput(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.ContinueGroups
 	}
 
-	// Only treat as SealWord guess if it's a 5-letter word.
-	defaultGames.mu.Lock()
-	var swMsgID int64
-	if sw, ok := defaultGames.sealWords[chat.Id]; ok {
-		swMsgID = sw.messageID
+	res := defaultGames.processSealWordInput(chat.Id, user.Id, playerDisplayName(user), msg.Text)
+	if res.rejectReason != "" {
+		_, _ = msg.Reply(b, res.rejectReason, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		return ext.ContinueGroups
 	}
-	defaultGames.mu.Unlock()
+	if !res.accepted {
+		return ext.ContinueGroups
+	}
 
-	if handled, editText, doneMsg := defaultGames.processSealWordGuess(chat.Id, user.Id, playerDisplayName(user), msg.Text); handled {
-		if editText != "" && swMsgID != 0 {
-			editGameMessage(b, chat.Id, swMsgID, editText, nil)
+	var opts *gotgbot.SendMessageOpts
+	if res.solved {
+		opts = &gotgbot.SendMessageOpts{ParseMode: formatting.HTML}
+	} else {
+		opts = &gotgbot.SendMessageOpts{
+			ParseMode:   formatting.HTML,
+			ReplyMarkup: renderSealWordBoardKeyboard(chat.Id),
 		}
-		if doneMsg != "" {
-			_, _ = msg.Reply(b, doneMsg, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	}
+
+	if sent, err := msg.Reply(b, res.boardText, opts); err == nil && sent != nil {
+		prevID := res.prevMsgID
+		if !res.solved {
+			defaultGames.mu.Lock()
+			if sw, ok := defaultGames.sealWords[chat.Id]; ok {
+				if sw.messageID != 0 {
+					prevID = sw.messageID
+				}
+				sw.messageID = sent.MessageId
+			}
+			defaultGames.mu.Unlock()
+		}
+		if prevID != 0 && prevID != sent.MessageId {
+			_, _ = b.DeleteMessage(chat.Id, prevID, nil)
+		}
+	} else if res.prevMsgID != 0 {
+		var kbPtr *gotgbot.InlineKeyboardMarkup
+		if !res.solved {
+			kb := renderSealWordBoardKeyboard(chat.Id)
+			kbPtr = &kb
+		}
+		editGameMessage(b, chat.Id, res.prevMsgID, res.boardText, kbPtr)
+		if res.doneMsg != "" {
+			_, _ = msg.Reply(b, res.doneMsg, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 		}
 	}
 
@@ -941,6 +1137,7 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 	isAdmin := chat_status.IsUserAdmin(b, chat.Id, user.Id)
 	defaultGames.mu.Lock()
 	stopped := false
+	revealedTarget := ""
 	if g, ok := defaultGames.letterTides[chat.Id]; ok && (isAdmin || g.hostID == user.Id) {
 		if g.timer != nil {
 			g.timer.Stop()
@@ -955,6 +1152,7 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 		if g.lobbyTmr != nil {
 			g.lobbyTmr.Stop()
 		}
+		revealedTarget = strings.ToUpper(g.target)
 		delete(defaultGames.sealWords, chat.Id)
 		stopped = true
 	}
@@ -965,7 +1163,11 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 	defaultGames.mu.Unlock()
 
 	if stopped {
-		_, _ = msg.Reply(b, "⚓ Active game ended. Harbour cleared!", nil)
+		if revealedTarget != "" {
+			_, _ = msg.Reply(b, fmt.Sprintf("⚓ Active game ended! The SealWord answer was: <code>%s</code>", revealedTarget), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		} else {
+			_, _ = msg.Reply(b, "⚓ Active game ended. Harbour cleared!", nil)
+		}
 	} else {
 		_, _ = msg.Reply(b, "🐟 No active game you can end right now.", nil)
 	}

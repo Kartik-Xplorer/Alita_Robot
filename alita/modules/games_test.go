@@ -93,14 +93,45 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 	}
 	// Make 7 guesses before solving on guess #8 (verifies unlimited guesses).
 	for _, g := range []string{"clips", "seals", "coral", "shark", "pearl", "tides", "waves"} {
-		handled, _, doneMsg := m.processSealWordGuess(-1002, 10, "Alice", g)
-		if !handled || doneMsg != "" {
-			t.Fatalf("expected guess %q to continue game, got handled=%v done=%q", g, handled, doneMsg)
+		res := m.processSealWordInput(-1002, 10, "Alice", g)
+		if !res.accepted || res.solved || !strings.Contains(res.boardText, "Last word:") {
+			t.Fatalf("expected guess %q to be accepted with verdict, got %+v", g, res)
 		}
 	}
+	// Repeat guess gives explicit feedback.
+	dupRes := m.processSealWordInput(-1002, 10, "Alice", "clips")
+	if dupRes.accepted || !strings.Contains(dupRes.rejectReason, "already guessed") {
+		t.Fatalf("expected duplicate guess feedback, got %+v", dupRes)
+	}
+	// Unknown 5-letter word gives explicit feedback.
+	badRes := m.processSealWordInput(-1002, 10, "Alice", "xyzzy")
+	if badRes.accepted || !strings.Contains(badRes.rejectReason, "English word list") {
+		t.Fatalf("expected unknown 5-letter word feedback, got %+v", badRes)
+	}
+	// Normal non-5-letter chat is ignored silently.
+	chatRes := m.processSealWordInput(-1002, 10, "Alice", "hi")
+	if chatRes.accepted || chatRes.rejectReason != "" {
+		t.Fatalf("expected normal non-5-letter message to be ignored, got %+v", chatRes)
+	}
+
 	handled, _, doneMsg := m.processSealWordGuess(-1002, 10, "Alice", "whale")
 	if !handled || !strings.Contains(doneMsg, "8 guesses") {
 		t.Fatalf("expected Alice to solve solo SealWord in 8 guesses, got handled=%v done=%q", handled, doneMsg)
+	}
+
+	// Give up reveals the secret word.
+	m.sealWords[-1004] = &sealWordGame{
+		chatID:    -1004,
+		hostID:    10,
+		messageID: 55,
+		mode:      swSolo,
+		allowed:   map[int64]string{10: "Alice"},
+		target:    "pearl",
+	}
+	_ = m.processSealWordInput(-1004, 10, "Alice", "seals")
+	endText, endMsgID, ok := m.giveUpSealWord(-1004)
+	if !ok || endMsgID != 55 || !strings.Contains(endText, "PEARL") {
+		t.Fatalf("expected giveUpSealWord to reveal PEARL, got ok=%v msgID=%d text=%q", ok, endMsgID, endText)
 	}
 
 	// Few-players mode: user 10 and 20 allowed, user 30 ignored.

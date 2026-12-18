@@ -318,6 +318,67 @@ func drawCenteredText(img *image.RGBA, face font.Face, cx, y int, text string, c
 	drawText(img, face, cx-w/2, y, text, col)
 }
 
+func iconPt(ox, oy, size, vx, vy float64) (float64, float64) {
+	return ox + (vx/24.0)*size, oy + (vy/24.0)*size
+}
+
+func drawIconPolyline(img *image.RGBA, ox, oy, size float64, pts [][2]float64, stroke float64, col color.NRGBA) {
+	if len(pts) < 2 {
+		return
+	}
+	for i := 0; i < len(pts)-1; i++ {
+		x1, y1 := iconPt(ox, oy, size, pts[i][0], pts[i][1])
+		x2, y2 := iconPt(ox, oy, size, pts[i+1][0], pts[i+1][1])
+		drawLine(img, x1, y1, x2, y2, stroke, col)
+	}
+}
+
+func drawIconShieldCheck(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{12, 21.5}, {18.5, 17.5}, {19, 11}, {19, 5.5}, {12, 2.5}, {5, 5.5}, {5, 11}, {5.5, 17.5}, {12, 21.5},
+	}, 1.7, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{9, 12}, {11, 14.2}, {15.5, 9.5},
+	}, 1.7, col)
+}
+
+func drawIconGlobe(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	cx, cy := iconPt(ox, oy, size, 12, 12)
+	drawArc(img, cx, cy, (9.5/24.0)*size, 1.6, 0, 360, col, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{2.5, 12}, {21.5, 12}}, 1.5, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{12, 2.5}, {15.5, 7}, {15.5, 17}, {12, 21.5}, {8.5, 17}, {8.5, 7}, {12, 2.5},
+	}, 1.5, col)
+}
+
+func drawIconBubble(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{20.5, 14.5}, {18.5, 16.5}, {7.5, 16.5}, {3.5, 20.5}, {3.5, 5.5}, {5.5, 3.5}, {18.5, 3.5}, {20.5, 5.5}, {20.5, 14.5},
+	}, 1.6, col)
+}
+
+func drawIconTrophy(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{
+		{6.5, 3}, {17.5, 3}, {17.5, 9}, {14.5, 13}, {9.5, 13}, {6.5, 9}, {6.5, 3},
+	}, 1.6, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{6.5, 5}, {3.5, 5}, {3.5, 8.5}, {6.5, 9.5}}, 1.5, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{17.5, 5}, {20.5, 5}, {20.5, 8.5}, {17.5, 9.5}}, 1.5, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{12, 13}, {12, 19.5}}, 1.6, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{7, 20}, {17, 20}}, 1.6, col)
+}
+
+func drawIconType(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{4, 7}, {4, 4}, {20, 4}, {20, 7}}, 1.6, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{12, 4}, {12, 20}}, 1.6, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{8.5, 20}, {15.5, 20}}, 1.6, col)
+}
+
+func drawIconAward(img *image.RGBA, ox, oy, size float64, col color.NRGBA) {
+	cx, cy := iconPt(ox, oy, size, 12, 8.5)
+	drawArc(img, cx, cy, (5.5/24.0)*size, 1.6, 0, 360, col, col)
+	drawIconPolyline(img, ox, oy, size, [][2]float64{{9, 13.5}, {7.5, 21.5}, {12, 19}, {16.5, 21.5}, {15, 13.5}}, 1.6, col)
+}
+
 func drawAvatarCircle(img *image.RGBA, cx, cy, r int, avatarBytes []byte, fallbackLetter string, boldFace font.Face) {
 	// Crisp white border ring
 	ringW := 3
@@ -524,18 +585,20 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 
 	// Warning Shield Pill (Top Right)
 	warnPillText := fmt.Sprintf("%d/%d Warn", in.WarnCount, max(1, in.MaxWarns))
-	drawRoundedGlassPanel(img, 998, 52, 150, 38, 19,
+	drawRoundedGlassPanel(img, 994, 52, 154, 38, 19,
 		color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 28}, color.NRGBA{255, 255, 255, 85})
-	drawCircleFilled(img, 1023, 71, 5, color.NRGBA{167, 243, 208, 255})
+	drawIconShieldCheck(img, 1012, 62, 18, color.NRGBA{167, 243, 208, 255})
 	drawText(img, fChip, 1038, 77, warnPillText, color.NRGBA{255, 255, 255, 255})
 
 	// Global vs Local Split Story
 	localText := fmt.Sprintf("%s this chat", formatCompactNum(in.Stats.ChatMessages))
-	drawText(img, fNum, 456, 170, formatCompactNum(in.Stats.GlobalMessages), color.NRGBA{255, 255, 255, 255})
+	drawIconGlobe(img, 456, 151, 20, color.NRGBA{224, 242, 254, 235})
+	drawText(img, fNum, 484, 170, formatCompactNum(in.Stats.GlobalMessages), color.NRGBA{255, 255, 255, 255})
 	wGlob := measureTextWidth(fNum, formatCompactNum(in.Stats.GlobalMessages))
-	drawText(img, fSmall, 456+wGlob+10, 170, fmt.Sprintf("global · %s", pluralGroupLabel(max(1, in.Stats.ActiveGroups))), color.NRGBA{224, 242, 254, 225})
+	drawText(img, fSmall, 484+wGlob+10, 170, fmt.Sprintf("global · %s", pluralGroupLabel(max(1, in.Stats.ActiveGroups))), color.NRGBA{224, 242, 254, 225})
 
 	wLoc := measureTextWidth(fSmall, localText)
+	drawIconBubble(img, float64(1148-wLoc-26), 153, 18, color.NRGBA{224, 242, 254, 235})
 	drawText(img, fSmall, 1148-wLoc, 170, localText, color.NRGBA{255, 255, 255, 245})
 
 	// Two-tone Split Capsule Bar
@@ -558,21 +621,33 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 			color.NRGBA{125, 211, 252, 255}, color.NRGBA{56, 189, 248, 255}, color.NRGBA{255, 255, 255, 0})
 	}
 
-	// 3 Clean Equal-Width Frosted Achievement Pills aligned flush across right column (456..1148)
+	// 3 Clean Equal-Width Frosted Achievement Pills with Vector Icons
 	winsChip := fmt.Sprintf("%d Wins (%d here)", in.Stats.GlobalWins, in.Stats.ChatWins)
 	wordChip := "Best: —"
 	if in.Stats.LongestWord != "" {
-		wordChip = "Best: " + truncateRunes(sanitizeRenderText(fontSemiBold, in.Stats.LongestWord, ""), 12)
+		wordChip = truncateRunes(sanitizeRenderText(fontSemiBold, in.Stats.LongestWord, ""), 12)
 	}
 	secretsChip := fmt.Sprintf("%d Titles · %d Rare", in.Stats.SecretsTitles, in.Stats.SecretsRare)
 
-	chips := []string{winsChip, wordChip, secretsChip}
+	type iconChip struct {
+		label string
+		draw  func(*image.RGBA, float64, float64, float64, color.NRGBA)
+	}
+	chips := []iconChip{
+		{label: winsChip, draw: drawIconTrophy},
+		{label: wordChip, draw: drawIconType},
+		{label: secretsChip, draw: drawIconAward},
+	}
 	const chipW, chipGap = 220.0, 16.0
+	const iconSz, iconGap = 18.0, 8.0
 	chipX := 456.0
-	for _, label := range chips {
+	for _, ch := range chips {
 		drawRoundedGlassPanel(img, chipX, 236, chipW, 44, 22,
 			color.NRGBA{255, 255, 255, 45}, color.NRGBA{255, 255, 255, 26}, color.NRGBA{255, 255, 255, 80})
-		drawCenteredText(img, fChip, int(chipX+chipW/2), 264, label, color.NRGBA{255, 255, 255, 255})
+		tw := float64(measureTextWidth(fChip, ch.label))
+		startX := chipX + (chipW-(iconSz+iconGap+tw))/2.0
+		ch.draw(img, startX, 249, iconSz, color.NRGBA{224, 242, 254, 255})
+		drawText(img, fChip, int(startX+iconSz+iconGap), 264, ch.label, color.NRGBA{255, 255, 255, 255})
 		chipX += chipW + chipGap
 	}
 

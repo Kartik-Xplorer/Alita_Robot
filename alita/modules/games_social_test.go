@@ -64,4 +64,13 @@ func TestSocialGames_DuelChainKudosDaily(t *testing.T) {
 	if ok, _ := crew.AwardKudos(-2001, 9002, 9003, "Target", ""); ok {
 		t.Fatalf("expected 4th kudos in same day to be rate-limited")
 	}
+
+	// Whisper visibility: only sender & recipient can read.
+	w := sg.saveWhisper(100, "Alice", 200, "Bob", "Meet at the lighthouse")
+	if alert, allowed, found := sg.readWhisper(w.id, 300); !found || allowed || !strings.Contains(alert, "Private whisper") {
+		t.Fatalf("expected third party to be blocked, got found=%v allowed=%v alert=%q", found, allowed, alert)
+	}
+	if alert, allowed, found := sg.readWhisper(w.id, 200); !found || !allowed || !strings.Contains(alert, "Meet at the lighthouse") {
+		t.Fatalf("expected recipient to read whisper, got found=%v allowed=%v alert=%q", found, allowed, alert)
+	}
 }

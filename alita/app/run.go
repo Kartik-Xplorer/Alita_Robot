@@ -557,6 +557,7 @@ func postInit(b *gotgbot.Bot, d *ext.Dispatcher, username string, mode string, c
 		{Command: "duel", Description: "Challenge someone to a 1v1 Sea Duel"},
 		{Command: "chain", Description: "Start a drop-in Word Chain relay"},
 		{Command: "spy", Description: "Start a Deep Sea Spy social deduction game"},
+		{Command: "whisper", Description: "Send a private whisper message in a group"},
 		{Command: "sealword", Description: "Play 4-7 letter SealWord guessing game"},
 		{Command: "lettertide", Description: "Start a Letter Tide word battle"},
 		{Command: "fishrush", Description: "Start a Fish Rush reflex duel"},

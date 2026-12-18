@@ -51,6 +51,7 @@ type wordChainGame struct {
 	lastUser  int64
 	count     int
 	usedWords map[string]bool
+	idleTmr   *time.Timer
 }
 
 // --- Deep Sea Spy ---
@@ -72,6 +73,7 @@ type spyGame struct {
 	location  string
 	votes     map[int64]int64 // voterID -> suspectID
 	lobbyTmr  *time.Timer
+	idleTmr   *time.Timer
 }
 
 var spyLocations = []string{
@@ -81,11 +83,22 @@ var spyLocations = []string{
 	"Coast Guard Deck", "Pearl Market", "Deep Trench Pod", "Yacht Club",
 }
 
+type whisperEntry struct {
+	id        string
+	fromID    int64
+	fromName  string
+	toID      int64
+	toName    string
+	text      string
+	createdAt time.Time
+}
+
 type socialGamesManager struct {
 	mu       sync.Mutex
 	duels    map[string]*duelGame // key: duel ID
 	chains   map[int64]*wordChainGame
 	spies    map[int64]*spyGame
+	whispers map[string]*whisperEntry
 	randIntN func(int) int
 }
 
@@ -94,20 +107,23 @@ func newSocialGamesManager() *socialGamesManager {
 		duels:    make(map[string]*duelGame),
 		chains:   make(map[int64]*wordChainGame),
 		spies:    make(map[int64]*spyGame),
+		whispers: make(map[string]*whisperEntry),
 		randIntN: rand.IntN,
 	}
 }
 
 var defaultSocialGames = newSocialGamesManager()
 
-// LoadGamesSocial registers /duel, /chain, /spy, and their callbacks/watchers.
+// LoadGamesSocial registers /duel, /chain, /spy, /whisper, and their callbacks/watchers.
 func LoadGamesSocial(dispatcher *ext.Dispatcher) {
 	dispatcher.AddHandler(handlers.NewCommand("duel", gamesSocialModule.cmdDuel))
 	dispatcher.AddHandler(handlers.NewCommand("chain", gamesSocialModule.cmdChain))
 	dispatcher.AddHandler(handlers.NewCommand("spy", gamesSocialModule.cmdSpy))
+	dispatcher.AddHandler(handlers.NewCommand("whisper", gamesSocialModule.cmdWhisper))
 
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_duel"), gamesSocialModule.cbDuel))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_spy"), gamesSocialModule.cbSpy))
+	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_wh"), gamesSocialModule.cbWhisper))
 
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Text, gamesSocialModule.handleSocialInput), gamesSocialModule.handlerGroup)
 	log.Info("[Modules] GamesSocial module loaded")
@@ -340,6 +356,50 @@ func (moduleStruct) cbDuel(b *gotgbot.Bot, ctx *ext.Context) error {
 
 // ---------- /chain (Drop-in Word Chain) ----------
 
+func (m *socialGamesManager) resetChainIdleTimerLocked(b *gotgbot.Bot, c *wordChainGame) {
+	if c.idleTmr != nil {
+		c.idleTmr.Stop()
+	}
+	if b == nil {
+		return
+	}
+	chatID := c.chatID
+	c.idleTmr = time.AfterFunc(abandonedGameTimeout, func() {
+		m.mu.Lock()
+		cur, ok := m.chains[chatID]
+		if !ok || cur != c {
+			m.mu.Unlock()
+			return
+		}
+		count := cur.count
+		delete(m.chains, chatID)
+		m.mu.Unlock()
+		_, _ = b.SendMessage(chatID, fmt.Sprintf("⏰ <b>WORD CHAIN</b> auto-aborted after 10 minutes of inactivity (reached %d words).", count), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	})
+}
+
+func (m *socialGamesManager) resetSpyIdleTimerLocked(b *gotgbot.Bot, g *spyGame) {
+	if g.idleTmr != nil {
+		g.idleTmr.Stop()
+	}
+	if b == nil {
+		return
+	}
+	chatID := g.chatID
+	g.idleTmr = time.AfterFunc(abandonedGameTimeout, func() {
+		m.mu.Lock()
+		cur, ok := m.spies[chatID]
+		if !ok || cur != g {
+			m.mu.Unlock()
+			return
+		}
+		msgID := cur.messageID
+		delete(m.spies, chatID)
+		m.mu.Unlock()
+		editGameMessage(b, chatID, msgID, "⏰ <b>DEEP SEA SPY</b> auto-aborted after 10 minutes of inactivity.", nil)
+	})
+}
+
 func (moduleStruct) cmdChain(b *gotgbot.Bot, ctx *ext.Context) error {
 	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
 		return ext.EndGroups
@@ -379,6 +439,7 @@ func (moduleStruct) cmdChain(b *gotgbot.Bot, ctx *ext.Context) error {
 		usedWords: map[string]bool{seed: true},
 	}
 	defaultSocialGames.chains[chat.Id] = c
+	defaultSocialGames.resetChainIdleTimerLocked(b, c)
 	defaultSocialGames.mu.Unlock()
 
 	nextChar := strings.ToUpper(string(seed[len(seed)-1]))
@@ -435,7 +496,7 @@ func renderSpyLobby(g *spyGame) (string, gotgbot.InlineKeyboardMarkup) {
 	text := fmt.Sprintf(
 		"🕵️ <b>DEEP SEA SPY — Lobby</b>\n\n"+
 			"1 player is secretly the <b>Spy</b>; everyone else shares a secret harbour location.\n"+
-			"<i>Make sure you've started the bot in PM so I can DM your secret role!</i>\n\n"+
+			"<i>Roles are revealed privately via in-chat Whisper — no PM needed!</i>\n\n"+
 			"<b>Players (%d/10):</b>\n%s",
 		len(g.players), strings.Join(names, "\n"),
 	)
@@ -450,8 +511,16 @@ func renderSpyLobby(g *spyGame) (string, gotgbot.InlineKeyboardMarkup) {
 	return text, kb
 }
 
-func renderSpyVoting(g *spyGame, missingPM []string) (string, gotgbot.InlineKeyboardMarkup) {
-	var rows [][]gotgbot.InlineKeyboardButton
+func renderSpyVoting(g *spyGame) (string, gotgbot.InlineKeyboardMarkup) {
+	rows := [][]gotgbot.InlineKeyboardButton{
+		{
+			{
+				Text:         "🔍 Reveal My Role (Whisper)",
+				Style:        "primary",
+				CallbackData: encodeCallbackData("game_spy", map[string]string{"a": "role", "c": strconv.FormatInt(g.chatID, 10)}),
+			},
+		},
+	}
 	for _, p := range g.players {
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
 			{
@@ -460,14 +529,11 @@ func renderSpyVoting(g *spyGame, missingPM []string) (string, gotgbot.InlineKeyb
 			},
 		})
 	}
-	pmNote := ""
-	if len(missingPM) > 0 {
-		pmNote = fmt.Sprintf("\n\n⚠️ <i>Start the bot in PM to see your role: %s</i>", html.EscapeString(strings.Join(missingPM, ", ")))
-	}
 	text := fmt.Sprintf(
 		"🕵️ <b>DEEP SEA SPY — Question &amp; Vote!</b>\n\n"+
-			"Ask each other quick questions in chat, then tap a suspect below (%d/%d voted).%s",
-		len(g.votes), len(g.players), pmNote,
+			"1. Tap <b>Reveal My Role</b> above (only you can see the popup).\n"+
+			"2. Ask quick questions in chat, then vote out the Spy (%d/%d voted).",
+		len(g.votes), len(g.players),
 	)
 	return text, gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
@@ -518,6 +584,7 @@ func (moduleStruct) cmdSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	defaultSocialGames.mu.Lock()
 	g.messageID = sent.MessageId
+	defaultSocialGames.resetSpyIdleTimerLocked(b, g)
 	defaultSocialGames.mu.Unlock()
 	return ext.EndGroups
 }
@@ -566,6 +633,7 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 		g.players = append(g.players, gamePlayer{id: query.From.Id, name: playerDisplayName(&query.From)})
+		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
 		text, kb := renderSpyLobby(g)
 		msgID := g.messageID
 		defaultSocialGames.mu.Unlock()
@@ -591,34 +659,45 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 		spy := g.players[defaultSocialGames.randIntN(len(g.players))]
 		g.spyID = spy.id
 		g.location = spyLocations[defaultSocialGames.randIntN(len(spyLocations))]
-		players := append([]gamePlayer(nil), g.players...)
-		loc := g.location
-		spyID := g.spyID
+		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
 		msgID := g.messageID
+		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
+		text, kb := renderSpyVoting(g)
 		defaultSocialGames.mu.Unlock()
 
-		var missingPM []string
-		for _, p := range players {
-			dm := fmt.Sprintf("📍 <b>DEEP SEA SPY</b>\n\nLocation: <b>%s</b>\nFind the Spy among the crew!", html.EscapeString(loc))
-			if p.id == spyID {
-				dm = "🕵️ <b>DEEP SEA SPY</b>\n\nYou are the <b>SPY</b>! Blend in and don't get caught!"
-			}
-			if _, dmErr := b.SendMessage(p.id, dm, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML}); dmErr != nil {
-				missingPM = append(missingPM, p.name)
-			}
-		}
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🕵️ Round started! Tap 'Reveal My Role'!"})
+		editGameMessage(b, chatID, msgID, text, &kb)
 
-		defaultSocialGames.mu.Lock()
-		cur, ok := defaultSocialGames.spies[chatID]
-		if !ok {
+	case "role":
+		if g.phase != spyVoting {
 			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "Game hasn't started yet!"})
 			return ext.EndGroups
 		}
-		text, kb := renderSpyVoting(cur, missingPM)
+		inGame := false
+		for _, p := range g.players {
+			if p.id == query.From.Id {
+				inGame = true
+				break
+			}
+		}
+		if !inGame {
+			defaultSocialGames.mu.Unlock()
+			_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{
+				Text:      "🔒 Only players in this round have a secret role!",
+				ShowAlert: true,
+			})
+			return ext.EndGroups
+		}
+		alertText := fmt.Sprintf("📍 Location: %s\n\nFind the Spy among the crew!", g.location)
+		if query.From.Id == g.spyID {
+			alertText = "🕵️ YOU ARE THE SPY!\n\nBlend in with the crew and don't get caught!"
+		}
 		defaultSocialGames.mu.Unlock()
-
-		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🕵️ Roles sent via PM!"})
-		editGameMessage(b, chatID, msgID, text, &kb)
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{
+			Text:      alertText,
+			ShowAlert: true,
+		})
 
 	case "vote":
 		if g.phase != spyVoting {
@@ -646,6 +725,9 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 		g.votes[query.From.Id] = suspectID
 
 		if len(g.votes) >= len(g.players) {
+			if g.idleTmr != nil {
+				g.idleTmr.Stop()
+			}
 			// Tally highest votes
 			var topSuspect gamePlayer
 			topCount := -1
@@ -690,7 +772,8 @@ func (moduleStruct) cbSpy(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 
-		text, kb := renderSpyVoting(g, nil)
+		defaultSocialGames.resetSpyIdleTimerLocked(b, g)
+		text, kb := renderSpyVoting(g)
 		msgID := g.messageID
 		defaultSocialGames.mu.Unlock()
 		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🗳️ Vote recorded!"})
@@ -710,6 +793,11 @@ func (moduleStruct) handleSocialInput(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.ContinueGroups
 	}
 	if handled, replyText := defaultSocialGames.processWordChain(chat.Id, user.Id, playerDisplayName(user), user.Username, msg.Text); handled && replyText != "" {
+		defaultSocialGames.mu.Lock()
+		if cur, ok := defaultSocialGames.chains[chat.Id]; ok {
+			defaultSocialGames.resetChainIdleTimerLocked(b, cur)
+		}
+		defaultSocialGames.mu.Unlock()
 		_, _ = msg.Reply(b, replyText, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 	}
 	return ext.ContinueGroups
@@ -720,6 +808,9 @@ func stopSocialGames(chatID, userID int64, isAdmin bool) bool {
 	defer defaultSocialGames.mu.Unlock()
 	stopped := false
 	if c, ok := defaultSocialGames.chains[chatID]; ok && (isAdmin || c.hostID == userID) {
+		if c.idleTmr != nil {
+			c.idleTmr.Stop()
+		}
 		delete(defaultSocialGames.chains, chatID)
 		stopped = true
 	}
@@ -727,10 +818,141 @@ func stopSocialGames(chatID, userID int64, isAdmin bool) bool {
 		if s.lobbyTmr != nil {
 			s.lobbyTmr.Stop()
 		}
+		if s.idleTmr != nil {
+			s.idleTmr.Stop()
+		}
 		delete(defaultSocialGames.spies, chatID)
 		stopped = true
 	}
 	return stopped
+}
+
+// ---------- /whisper ----------
+
+func (m *socialGamesManager) saveWhisper(fromID int64, fromName string, toID int64, toName, text string) *whisperEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := time.Now()
+	if len(m.whispers) >= 400 {
+		for k, v := range m.whispers {
+			if now.Sub(v.createdAt) > 24*time.Hour {
+				delete(m.whispers, k)
+			}
+		}
+	}
+
+	w := &whisperEntry{
+		id:        strconv.FormatInt(now.UnixNano(), 36),
+		fromID:    fromID,
+		fromName:  fromName,
+		toID:      toID,
+		toName:    toName,
+		text:      text,
+		createdAt: now,
+	}
+	m.whispers[w.id] = w
+	return w
+}
+
+func (m *socialGamesManager) readWhisper(id string, viewerID int64) (alert string, allowed bool, found bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.whispers[id]
+	if !ok {
+		return "💨 This whisper has faded into the ocean.", false, false
+	}
+	if viewerID != w.toID && viewerID != w.fromID {
+		return fmt.Sprintf("🔒 Private whisper between %s and %s.", w.fromName, w.toName), false, true
+	}
+	return fmt.Sprintf("🤫 Whisper from %s:\n\n%s", w.fromName, w.text), true, true
+}
+
+func (moduleStruct) cmdWhisper(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, sender := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if !isGroupChat(chat) {
+		_, _ = msg.Reply(b, "🤫 Use /whisper in a group chat by replying to someone or mentioning @username!", nil)
+		return ext.EndGroups
+	}
+
+	targetID, secretText := extraction.ExtractUserAndText(b, ctx)
+	secretText = strings.TrimSpace(secretText)
+	if targetID == 0 || secretText == "" {
+		_, _ = msg.Reply(b, "🤫 <b>How to whisper:</b>\n• Reply to someone: <code>/whisper secret text</code>\n• Or mention: <code>/whisper @user secret text</code>", &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		return ext.EndGroups
+	}
+	if targetID == sender.Id {
+		_, _ = msg.Reply(b, "🤫 You don't need a whisper to talk to yourself!", nil)
+		return ext.EndGroups
+	}
+	if targetID == b.Id {
+		_, _ = msg.Reply(b, "🦭 My flippers are sealed, I promise!", nil)
+		return ext.EndGroups
+	}
+	if len([]rune(secretText)) > 170 {
+		_, _ = msg.Reply(b, "🤫 Keep whispers under <b>170 characters</b> so Telegram displays the full popup!", &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		return ext.EndGroups
+	}
+
+	targetName := fmt.Sprintf("User %d", targetID)
+	if msg.ReplyToMessage != nil && msg.ReplyToMessage.From != nil && msg.ReplyToMessage.From.Id == targetID {
+		if msg.ReplyToMessage.From.IsBot {
+			_, _ = msg.Reply(b, "🤖 Bots can't read whispers!", nil)
+			return ext.EndGroups
+		}
+		targetName = playerDisplayName(msg.ReplyToMessage.From)
+	} else if uname, name, ok := user.GetUserInfoById(targetID); ok {
+		if uname != "" {
+			targetName = "@" + uname
+		} else if name != "" {
+			targetName = name
+		}
+	}
+
+	w := defaultSocialGames.saveWhisper(sender.Id, playerDisplayName(sender), targetID, targetName, secretText)
+	// Best-effort delete of the /whisper command so the secret text doesn't stay visible in chat.
+	_, _ = b.DeleteMessage(chat.Id, msg.MessageId, nil)
+
+	kb := gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{
+				{
+					Text:         "👁️ Read Whisper",
+					Style:        "primary",
+					CallbackData: encodeCallbackData("game_wh", map[string]string{"id": w.id}),
+				},
+			},
+		},
+	}
+	_, _ = b.SendMessage(chat.Id, fmt.Sprintf(
+		"🤫 <b>Whisper</b> from <b>%s</b> → <b>%s</b>",
+		html.EscapeString(w.fromName), html.EscapeString(w.toName),
+	), &gotgbot.SendMessageOpts{
+		ParseMode:   formatting.HTML,
+		ReplyMarkup: kb,
+	})
+	return ext.EndGroups
+}
+
+func (moduleStruct) cbWhisper(b *gotgbot.Bot, ctx *ext.Context) error {
+	query, ok := callbackQueryFromContext(ctx)
+	if !ok || query == nil {
+		return ext.EndGroups
+	}
+	decoded, ok := decodeCallbackData(query.Data, "game_wh")
+	if !ok {
+		return answerInvalidCallback(b, ctx, query)
+	}
+	id, _ := decoded.Field("id")
+	alert, _, _ := defaultSocialGames.readWhisper(id, query.From.Id)
+	_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{
+		Text:      alert,
+		ShowAlert: true,
+	})
+	return ext.EndGroups
 }
 
 func init() {

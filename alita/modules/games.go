@@ -91,6 +91,8 @@ type sealWordGuess struct {
 	by    string
 }
 
+const abandonedGameTimeout = 10 * time.Minute
+
 type sealWordGame struct {
 	chatID    int64
 	hostID    int64
@@ -102,6 +104,7 @@ type sealWordGame struct {
 	target    string
 	guesses   []sealWordGuess
 	lobbyTmr  *time.Timer
+	idleTmr   *time.Timer
 }
 
 // --- Fish Rush ---
@@ -112,6 +115,7 @@ type fishRushGame struct {
 	messageID int64
 	ready     bool
 	winnerID  int64
+	idleTmr   *time.Timer
 }
 
 type gamesManager struct {
@@ -320,6 +324,29 @@ func (m *gamesManager) startLetterTideLobby(b *gotgbot.Bot, chatID int64) {
 	if b != nil && msgID != 0 {
 		editGameMessage(b, chatID, msgID, text, nil)
 	}
+}
+
+func (m *gamesManager) resetSealWordIdleTimerLocked(b *gotgbot.Bot, g *sealWordGame) {
+	if g.idleTmr != nil {
+		g.idleTmr.Stop()
+	}
+	if b == nil {
+		return
+	}
+	chatID := g.chatID
+	g.idleTmr = time.AfterFunc(abandonedGameTimeout, func() {
+		m.mu.Lock()
+		cur, ok := m.sealWords[chatID]
+		if !ok || cur != g {
+			m.mu.Unlock()
+			return
+		}
+		target := strings.ToUpper(cur.target)
+		msgID := cur.messageID
+		delete(m.sealWords, chatID)
+		m.mu.Unlock()
+		editGameMessage(b, chatID, msgID, fmt.Sprintf("⏰ <b>SEALWORD</b> auto-aborted after 10 minutes of inactivity. The word was: <code>%s</code>", target), nil)
+	})
 }
 
 func (m *gamesManager) scheduleLetterTideTurnTimeoutLocked(b *gotgbot.Bot, g *letterTideGame) {
@@ -846,6 +873,7 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 		defaultGames.mu.Lock()
 		g.messageID = sent.MessageId
+		defaultGames.resetSealWordIdleTimerLocked(b, g)
 		defaultGames.mu.Unlock()
 		return ext.EndGroups
 	}
@@ -860,6 +888,7 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	defaultGames.mu.Lock()
 	g.messageID = sent.MessageId
+	defaultGames.resetSealWordIdleTimerLocked(b, g)
 	defaultGames.mu.Unlock()
 	return ext.EndGroups
 }
@@ -920,6 +949,9 @@ func (m *gamesManager) processSealWordInput(chatID, userID int64, userName, rawG
 	prevMsgID := g.messageID
 
 	if word == g.target {
+		if g.idleTmr != nil {
+			g.idleTmr.Stop()
+		}
 		board, kb := renderSealWordBoardAndKeyboard(g, true)
 		delete(m.sealWords, chatID)
 		crew.RecordGameWin(chatID, userID, userName, "", "sealword", g.target)
@@ -959,6 +991,9 @@ func (m *gamesManager) giveUpSealWord(chatID int64) (boardText string, msgID int
 	g, exists := m.sealWords[chatID]
 	if !exists {
 		return "", 0, false
+	}
+	if g.idleTmr != nil {
+		g.idleTmr.Stop()
 	}
 	msgID = g.messageID
 	guessWord := "guesses"
@@ -1054,6 +1089,7 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 		g.allowed[query.From.Id] = playerDisplayName(&query.From)
+		defaultGames.resetSealWordIdleTimerLocked(b, g)
 		text, kb := renderSealWordLobby(g)
 		msgID := g.messageID
 		defaultGames.mu.Unlock()
@@ -1066,6 +1102,7 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 		g.inLobby = false
+		defaultGames.resetSealWordIdleTimerLocked(b, g)
 		board, boardKb := renderSealWordBoardAndKeyboard(g, false)
 		msgID := g.messageID
 		defaultGames.mu.Unlock()
@@ -1113,6 +1150,18 @@ func (moduleStruct) cmdFishRush(b *gotgbot.Bot, ctx *ext.Context) error {
 	defaultGames.mu.Lock()
 	g.messageID = sent.MessageId
 	wait := time.Duration(2+defaultGames.randIntN(4)) * time.Second
+	g.idleTmr = time.AfterFunc(abandonedGameTimeout, func() {
+		defaultGames.mu.Lock()
+		cur, ok := defaultGames.fishRushes[chat.Id]
+		if !ok || cur != g {
+			defaultGames.mu.Unlock()
+			return
+		}
+		msgID := cur.messageID
+		delete(defaultGames.fishRushes, chat.Id)
+		defaultGames.mu.Unlock()
+		editGameMessage(b, chat.Id, msgID, "⏰ <b>FISH RUSH</b> auto-aborted after 10 minutes — the golden fish swam away!", nil)
+	})
 	defaultGames.mu.Unlock()
 
 	time.AfterFunc(wait, func() {
@@ -1160,6 +1209,9 @@ func (moduleStruct) cbFishRush(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 	g.winnerID = query.From.Id
+	if g.idleTmr != nil {
+		g.idleTmr.Stop()
+	}
 	msgID := g.messageID
 	delete(defaultGames.fishRushes, chatID)
 	defaultGames.mu.Unlock()
@@ -1230,6 +1282,7 @@ func (moduleStruct) handleGameInput(b *gotgbot.Bot, ctx *ext.Context) error {
 					prevID = sw.messageID
 				}
 				sw.messageID = sent.MessageId
+				defaultGames.resetSealWordIdleTimerLocked(b, sw)
 			}
 			defaultGames.mu.Unlock()
 		}
@@ -1274,11 +1327,17 @@ func (moduleStruct) cmdEndGame(b *gotgbot.Bot, ctx *ext.Context) error {
 		if g.lobbyTmr != nil {
 			g.lobbyTmr.Stop()
 		}
+		if g.idleTmr != nil {
+			g.idleTmr.Stop()
+		}
 		revealedTarget = strings.ToUpper(g.target)
 		delete(defaultGames.sealWords, chat.Id)
 		stopped = true
 	}
-	if _, ok := defaultGames.fishRushes[chat.Id]; ok && isAdmin {
+	if fr, ok := defaultGames.fishRushes[chat.Id]; ok && isAdmin {
+		if fr.idleTmr != nil {
+			fr.idleTmr.Stop()
+		}
 		delete(defaultGames.fishRushes, chat.Id)
 		stopped = true
 	}

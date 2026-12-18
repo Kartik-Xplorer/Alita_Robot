@@ -620,7 +620,7 @@ greetings_help_msg:
   × /cleangoodbye `<yes/no/on/off>`: Deleta a mensagem de despedida antiga, sempre que um membro sair.
 
   × /autoapprove `<yes/no/on/off>`: Aprova automaticamente pedidos de entrada."
-help_about: "🦭 <b>SealedAgent</b> (@%s) é um companheiro inteligente e confiável para moderação de comunidades, desenvolvido pela <b>SEAL</b>.\n\nFeito para manter sua comunidade segura, organizada e em águas tranquilas.\n\n<b>Por que SealedAgent:</b>\n- Simples: Uso fácil e compatível com muitos comandos de bot.\n- Completo: Anti-spam, verificação, bloqueios, federações e moderação em um só lugar.\n- Rápido: Desenvolvido em <a href='https://go.dev/'>Go</a> para desempenho ágil e confiável.\n\n<b>Versão Atual:</b> %s"
+help_about: "🦭 <b>SealedAgent</b> (@%s) é um companheiro inteligente e confiável para moderação de comunidades, desenvolvido por <b>@sealchats</b>.\n\nFeito para manter sua comunidade segura, organizada e em águas tranquilas.\n\n<b>Por que SealedAgent:</b>\n- Simples: Uso fácil e compatível com muitos comandos de bot.\n- Completo: Anti-spam, verificação, bloqueios, federações e moderação em um só lugar.\n- Rápido: Desenvolvido em <a href='https://go.dev/'>Go</a> para desempenho ágil e confiável.\n\n<b>Versão Atual:</b> %s"
 help_configuration_step-1: "🦭 Bem-vindo à Configuração do SealedAgent
 
 
@@ -662,11 +662,11 @@ help_configuration_step-3: "Excelente!
   Teremos prazer em ajudá-lo."
 help_donatetext: "Obrigado por querer apoiar o SealedAgent!
 
-  Desenvolvido pela SEAL — seu apoio ajuda a manter a infraestrutura rápida, confiável e em constante evolução.
+  Desenvolvido por @sealchats — seu apoio ajuda a manter a infraestrutura rápida, confiável e em constante evolução.
 
   Para contribuir ou saber mais, entre em contato com @synqd."
 help_help_msg:
-  "🧭 Diário do Capitão — Perdido no mar? Não se preocupe. Aqui está sua carta de navegação para o SealedAgent, desenvolvido pela SEAL.
+  "🧭 Diário do Capitão — Perdido no mar? Não se preocupe. Aqui está sua carta de navegação para o SealedAgent, desenvolvido por @sealchats.
 
   *Comandos de Navegação:*
 
@@ -1439,7 +1439,7 @@ main_bot_command_start: "Inicia o Bot"
 main_bot_command_help: "Ver seção de Ajuda do bot"
 
 # Help module strings
-help_info_about_header: "Sobre o SealedAgent 🦭\n\nDesenvolvido pela SEAL. Aqui está tudo o que você precisa saber."
+help_info_about_header: "Sobre o SealedAgent 🦭\n\nDesenvolvido por @sealchats. Aqui está tudo o que você precisa saber."
 help_news_channel_text: "Junte-se a <a href='https://t.me/sealchats'>@sealchats</a> para acompanhar as últimas atualizações do SealedAgent e anúncios da SEAL."
 help_all_commands_usage: "Todos os comandos começam com /"
 help_button_about_me: "Sobre mim 👨‍💻"
@@ -1450,7 +1450,7 @@ help_button_about: "Sobre ✨"
 help_button_add_to_chat: "➕ Me adicione ao chat!"
 help_button_add_alita: "➕ Adicione SealedAgent ao chat!"
 help_button_share: "📤 Compartilhar"
-help_share_text: "SealedAgent — um companheiro inteligente de moderação para comunidades no Telegram, desenvolvido pela SEAL."
+help_share_text: "SealedAgent — um companheiro inteligente de moderação para comunidades no Telegram, desenvolvido por @sealchats."
 help_about_panel_hint: "\n\n📊 Admins: abram o painel a qualquer momento pelo botão de menu ao lado da caixa de mensagem."
 help_button_commands_help: "📚 Comandos & Ajuda"
 help_button_language: "Idioma 🌏"
@@ -1588,10 +1588,10 @@ formatting_press_button: "Pressione o botão abaixo para obter Ajuda Markdown!"
 formatting_large_options: "SealedAgent suporta um grande número de opções de formatação para tornar suas mensagens mais expressivas. Dê uma olhada!"
 
 # Help module additional strings
-help_bot_intro: "🦭 Ahoy, humano!\n\nSou o SealedAgent, sua foca amigável da vizinhança e guardião destas águas comunitárias.\n\nMantenho o spam fora do porto, fico de olho em problemas e ajudo a tripulação a navegar tranquilamente.\n\nPegue um snorkel, fique à vontade e vamos fazer algumas ondas!\n\n⚓ Desenvolvido pela SEAL.\n"
+help_bot_intro: "🦭 Ahoy, humano!\n\nSou o SealedAgent, sua foca amigável da vizinhança e guardião destas águas comunitárias.\n\nMantenho o spam fora do porto, fico de olho em problemas e ajudo a tripulação a navegar tranquilamente.\n\nPegue um snorkel, fique à vontade e vamos fazer algumas ondas!\n\n⚓ Desenvolvido por @sealchats.\n"
 help_pm_intro: |
   Olá %s! 🦭
-  Sou SealedAgent, desenvolvido pela SEAL.
+  Sou SealedAgent, desenvolvido por @sealchats.
 
   Sou um bot de gerenciamento de grupos, aqui para ajudar a manter sua comunidade segura, organizada e navegando tranquilamente.
   Tenho diversos recursos práticos, como controle de flood, sistema de avisos, notas, filtros, verificação CAPTCHA, anti-spam e muito mais.

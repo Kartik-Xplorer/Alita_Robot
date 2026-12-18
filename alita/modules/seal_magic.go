@@ -21,7 +21,7 @@ import (
 
 var sealMagicModule = moduleStruct{
 	moduleName:   "SealMagic",
-	handlerGroup: 9,
+	handlerGroup: 21,
 }
 
 const (

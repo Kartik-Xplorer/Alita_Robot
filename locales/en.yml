@@ -664,7 +664,7 @@ greetings_help_msg:
   × /cleangoodbye `<yes/no/on/off>`: Delete the old goodbye message, whenever a member leaves.
 
   × /autoapprove `<yes/no/on/off>`: Automatically approve chat join requests."
-help_about: "🦭 <b>SealedAgent</b> (@%s) is your friendly neighbourhood seal and guardian of these community waters — powered by <b>SEAL</b>.
+help_about: "🦭 <b>SealedAgent</b> (@%s) is your friendly neighbourhood seal and guardian of these community waters — powered by <b>@sealchats</b>.
 
 
   Keeping your harbour safe, your crew happy, and your waves smooth.
@@ -715,13 +715,13 @@ help_configuration_step-3: "⚓ Anchors aweigh!
   Need a hand steering the ship? Reach out to @synqd."
 help_donatetext: "Thank you for wanting to support SealedAgent!
 
-  Powered by SEAL — your support helps keep infrastructure fast, reliable, and continuously improved.
+  Powered by @sealchats — your support helps keep infrastructure fast, reliable, and continuously improved.
 
   To contribute or learn more, please contact @synqd."
 language_flag: 🇺🇸
 language_name: English
 help_help_msg:
-  "🧭 The Captain's Log — Lost at sea? Don't worry. Here's your navigation chart for SealedAgent, powered by SEAL.
+  "🧭 The Captain's Log — Lost at sea? Don't worry. Here's your navigation chart for SealedAgent, powered by @sealchats.
 
   *Navigation Commands:*
 
@@ -1496,7 +1496,7 @@ main_bot_command_start: "Starts the Bot"
 main_bot_command_help: "Check Help section of bot"
 
 # Help module strings
-help_info_about_header: "About SealedAgent 🦭\n\nPowered by SEAL. Here's the captain's briefing on how this harbour runs."
+help_info_about_header: "About SealedAgent 🦭\n\nPowered by @sealchats. Here's the captain's briefing on how this harbour runs."
 help_news_channel_text: "Join <a href='https://t.me/sealchats'>@sealchats</a> for the latest SealedAgent updates and SEAL announcements."
 help_all_commands_usage: "All commands start with /"
 help_button_about_me: "About SealedAgent 🦭"
@@ -1507,7 +1507,7 @@ help_button_about: "About 🦭"
 help_button_add_to_chat: "➕ Add me to chat!"
 help_button_add_alita: "➕ Add SealedAgent to chat!"
 help_button_share: "📤 Share"
-help_share_text: "SealedAgent — your friendly neighbourhood seal and ocean-themed Telegram moderation companion, powered by SEAL."
+help_share_text: "SealedAgent — your friendly neighbourhood seal and ocean-themed Telegram moderation companion, powered by @sealchats."
 help_about_panel_hint: "\n\n📊 Captains: open the Control Deck any time from the menu button next to the message box."
 help_button_commands_help: "🧭 Captain's Log"
 help_button_language: "Language 🌏"
@@ -1645,10 +1645,10 @@ formatting_press_button: "Press the button below to get Markdown Help!"
 formatting_large_options: "SealedAgent supports a large number of formatting options to make your messages more expressive. Take a look!"
 
 # Help module additional strings
-help_bot_intro: "🦭 Ahoy, human!\n\nI'm SealedAgent, your friendly neighbourhood seal and guardian of these community waters.\n\nI keep spam out of the harbour, watch for trouble and help the crew keep things running smoothly.\n\nGrab a snorkel, get comfortable and let's make some waves!\n\n⚓ Powered by SEAL.\n"
+help_bot_intro: "🦭 Ahoy, human!\n\nI'm SealedAgent, your friendly neighbourhood seal and guardian of these community waters.\n\nI keep spam out of the harbour, watch for trouble and help the crew keep things running smoothly.\n\nGrab a snorkel, get comfortable and let's make some waves!\n\n⚓ Powered by @sealchats.\n"
 help_pm_intro: |
   Ahoy %s! 🦭
-  I'm SealedAgent, captain and guardian of these community waters — powered by SEAL.
+  I'm SealedAgent, captain and guardian of these community waters — powered by @sealchats.
 
   I keep spam out of the harbour, deploy warning buoys, verify newcomers, and keep your crew sailing smoothly.
 

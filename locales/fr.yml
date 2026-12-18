@@ -1016,7 +1016,7 @@ extraction_invalid_time_type: "Type de temps invalide spécifié. Attendu m, h, 
 extraction_invalid_time_format: "Format de temps invalide spécifié."
 
 # Help module strings
-help_about: "🦭 <b>SealedAgent</b> (@%s) est un compagnon intelligent et fiable pour la modération de communautés, propulsé par <b>SEAL</b>.
+help_about: "🦭 <b>SealedAgent</b> (@%s) est un compagnon intelligent et fiable pour la modération de communautés, propulsé par <b>@sealchats</b>.
 
 
   Conçu pour garder votre communauté sûre, organisée et en eaux calmes.
@@ -1073,12 +1073,12 @@ help_configuration_step-3: "Excellent !
   Nous serons ravis de vous aider."
 help_donatetext: "Vous souhaitez soutenir SealedAgent ? Merci beaucoup !
 
-  Propulsé par SEAL : votre soutien aide à maintenir une infrastructure rapide, fiable et en constante amélioration.
+  Propulsé par @sealchats : votre soutien aide à maintenir une infrastructure rapide, fiable et en constante amélioration.
 
   Pour contribuer ou en savoir plus, contactez @synqd."
 help_pm_questions: "🦭 Besoin d'aide avec SealedAgent ? Envoyez-moi un MP à tout moment !"
 help_config_private_only: La configuration ne fonctionne qu'en privé
-help_info_about_header: "À propos de SealedAgent 🦭\n\nPropulsé par SEAL. Voici tout ce que vous devez savoir."
+help_info_about_header: "À propos de SealedAgent 🦭\n\nPropulsé par @sealchats. Voici tout ce que vous devez savoir."
 help_news_channel_text: "Rejoignez <a href='https://t.me/sealchats'>@sealchats</a> pour suivre les dernières mises à jour de SealedAgent et les annonces SEAL."
 help_all_commands_usage: "Toutes les commandes commencent par /"
 help_button_about_me: "À propos de SealedAgent 🦭"
@@ -1089,7 +1089,7 @@ help_button_about: "À propos 🦭"
 help_button_add_to_chat: "➕ Ajoute-moi au chat !"
 help_button_add_alita: "➕ Ajouter SealedAgent au chat !"
 help_button_share: "📤 Partager"
-help_share_text: "SealedAgent — un compagnon intelligent de modération pour communautés Telegram, propulsé par SEAL."
+help_share_text: "SealedAgent — un compagnon intelligent de modération pour communautés Telegram, propulsé par @sealchats."
 help_about_panel_hint: "\n\n📊 Admins : ouvrez le tableau de bord à tout moment depuis le bouton de menu à côté du champ de message."
 help_button_commands_help: "🧭 Journal du Capitaine"
 help_button_language: "Langue 🌏"
@@ -1101,10 +1101,10 @@ help_markdown_help_button: "Aide Markdown"
 help_markdown_formatting_button: "Formatage Markdown"
 help_fillings_button: "Remplissages"
 help_random_content_button: "Contenu aléatoire"
-help_bot_intro: "🦭 Ohé, humain !\n\nJe suis SealedAgent, votre phoque sympathique du quartier et gardien de ces eaux communautaires.\n\nJe garde le spam hors du port, surveille les tempêtes et aide l'équipage à naviguer sereinement.\n\nPrenez un tuba, installez-vous et faisons des vagues !\n\n⚓ Propulsé par SEAL.\n"
+help_bot_intro: "🦭 Ohé, humain !\n\nJe suis SealedAgent, votre phoque sympathique du quartier et gardien de ces eaux communautaires.\n\nJe garde le spam hors du port, surveille les tempêtes et aide l'équipage à naviguer sereinement.\n\nPrenez un tuba, installez-vous et faisons des vagues !\n\n⚓ Propulsé par @sealchats.\n"
 help_pm_intro: |
   Bonjour %s ! 🦭
-  Je suis SealedAgent, propulsé par SEAL.
+  Je suis SealedAgent, propulsé par @sealchats.
 
   Je suis un bot de gestion de groupe, ici pour vous aider à maintenir l'ordre et protéger votre communauté.
   Je dispose de nombreuses fonctionnalités pratiques : contrôle du flood, avertissements, notes, filtres, vérification CAPTCHA, anti-spam et bien plus.
@@ -1423,7 +1423,7 @@ formatting_large_options: "SealedAgent supporte un grand nombre d'options de for
 
 # Languages help module strings
 help_help_msg:
-  "🧭 Journal du Capitaine — Perdu en mer ? Pas d'inquiétude. Voici votre carte de navigation pour SealedAgent, propulsé par SEAL.
+  "🧭 Journal du Capitaine — Perdu en mer ? Pas d'inquiétude. Voici votre carte de navigation pour SealedAgent, propulsé par @sealchats.
 
   *Commandes de navigation:*
 

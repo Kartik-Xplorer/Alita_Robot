@@ -2,6 +2,7 @@ package modules
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,14 +13,20 @@ import (
 	"sync"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 
 	"github.com/divkix/Alita_Robot/alita/db/crew"
 )
+
+//go:embed assets/Inter-Regular.ttf
+var interRegularTTF []byte
+
+//go:embed assets/Inter-SemiBold.ttf
+var interSemiBoldTTF []byte
+
+//go:embed assets/Inter-Bold.ttf
+var interBoldTTF []byte
 
 type passportRenderInput struct {
 	Stats       *crew.PassportStats
@@ -32,22 +39,22 @@ type passportRenderInput struct {
 var (
 	fontParseOnce sync.Once
 	fontRegular   *opentype.Font
+	fontSemiBold  *opentype.Font
 	fontBold      *opentype.Font
-	fontMono      *opentype.Font
 	fontParseErr  error
 )
 
 func ensureFonts() error {
 	fontParseOnce.Do(func() {
-		fontRegular, fontParseErr = opentype.Parse(goregular.TTF)
+		fontRegular, fontParseErr = opentype.Parse(interRegularTTF)
 		if fontParseErr != nil {
 			return
 		}
-		fontBold, fontParseErr = opentype.Parse(gobold.TTF)
+		fontSemiBold, fontParseErr = opentype.Parse(interSemiBoldTTF)
 		if fontParseErr != nil {
 			return
 		}
-		fontMono, fontParseErr = opentype.Parse(gomono.TTF)
+		fontBold, fontParseErr = opentype.Parse(interBoldTTF)
 	})
 	return fontParseErr
 }
@@ -312,7 +319,11 @@ func drawCenteredText(img *image.RGBA, face font.Face, cx, y int, text string, c
 
 func drawAvatarCircle(img *image.RGBA, cx, cy, r int, avatarBytes []byte, fallbackLetter string, boldFace font.Face) {
 	// Crisp white border ring
-	drawCircleFilled(img, float64(cx), float64(cy), float64(r+3), color.NRGBA{255, 255, 255, 210})
+	ringW := 3
+	if r <= 20 {
+		ringW = 2
+	}
+	drawCircleFilled(img, float64(cx), float64(cy), float64(r+ringW), color.NRGBA{255, 255, 255, 215})
 	drawCircleFilled(img, float64(cx), float64(cy), float64(r), color.NRGBA{14, 116, 174, 255})
 
 	if len(avatarBytes) > 0 {
@@ -340,7 +351,8 @@ func drawAvatarCircle(img *image.RGBA, cx, cy, r int, avatarBytes []byte, fallba
 	if fallbackLetter == "" {
 		fallbackLetter = "S"
 	}
-	drawCenteredText(img, boldFace, cx, cy+10, strings.ToUpper(fallbackLetter), color.NRGBA{255, 255, 255, 255})
+	yOffset := max(6, r/4)
+	drawCenteredText(img, boldFace, cx, cy+yOffset, strings.ToUpper(fallbackLetter), color.NRGBA{255, 255, 255, 255})
 }
 
 func formatCompactNum(n int64) string {
@@ -392,14 +404,14 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 		color.NRGBA{12, 74, 110, 255},  // #0c4a6e
 	)
 
-	// Faces
-	fHero := newFace(fontBold, 68)
+	// Faces (Inter Regular, SemiBold, Bold)
+	fHero := newFace(fontBold, 66)
 	fTitle := newFace(fontBold, 34)
-	fSub := newFace(fontRegular, 21)
+	fSub := newFace(fontSemiBold, 21)
 	fNum := newFace(fontBold, 27)
 	fSmall := newFace(fontRegular, 18)
-	fChip := newFace(fontBold, 17)
-	fMono := newFace(fontMono, 18)
+	fChip := newFace(fontSemiBold, 16)
+	fMono := newFace(fontSemiBold, 18)
 	defer func() {
 		for _, f := range []font.Face{fHero, fTitle, fSub, fNum, fSmall, fChip, fMono} {
 			if f != nil {
@@ -551,7 +563,7 @@ func renderPassportPNG(in passportRenderInput) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalMembers int64) ([]byte, error) {
+func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalMembers int64, avatars map[int64][]byte) ([]byte, error) {
 	if err := ensureFonts(); err != nil {
 		return nil, err
 	}
@@ -563,13 +575,13 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		color.NRGBA{5, 18, 36, 255},
 	)
 
-	fHead := newFace(fontBold, 28)
-	fTitle := newFace(fontBold, 34)
-	fRow := newFace(fontBold, 21)
-	fMono := newFace(fontMono, 20)
-	fSmall := newFace(fontRegular, 18)
+	fHead := newFace(fontBold, 26)
+	fTitle := newFace(fontBold, 32)
+	fRow := newFace(fontSemiBold, 20)
+	fSemi := newFace(fontSemiBold, 17)
+	fSmall := newFace(fontRegular, 17)
 	defer func() {
-		for _, f := range []font.Face{fHead, fTitle, fRow, fMono, fSmall} {
+		for _, f := range []font.Face{fHead, fTitle, fRow, fSemi, fSmall} {
 			if f != nil {
 				_ = f.Close()
 			}
@@ -584,21 +596,31 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 
 	if len(entries) > 0 {
 		top := entries[0]
-		drawText(img, fMono, 66, 210, "RANK #01 · TOP SAILOR", color.NRGBA{186, 230, 253, 240})
-		drawText(img, fTitle, 66, 256, truncateRunes(top.DisplayName, 16), color.NRGBA{255, 255, 255, 255})
-		drawText(img, fMono, 66, 294, fmt.Sprintf("%s pts · %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{224, 242, 254, 245})
-		drawText(img, fSmall, 66, 330, top.RankTitle, color.NRGBA{255, 255, 255, 215})
+		firstChar := "S"
+		if rns := []rune(top.DisplayName); len(rns) > 0 {
+			firstChar = string(rns[0])
+		}
+		var topAvatar []byte
+		if avatars != nil {
+			topAvatar = avatars[top.UserID]
+		}
+		drawAvatarCircle(img, 108, 212, 42, topAvatar, firstChar, fHead)
+
+		drawText(img, fSemi, 170, 196, "RANK #01 · TOP SAILOR", color.NRGBA{186, 230, 253, 245})
+		drawText(img, fTitle, 170, 234, truncateRunes(top.DisplayName, 14), color.NRGBA{255, 255, 255, 255})
+		drawText(img, fSemi, 66, 304, fmt.Sprintf("%s pts  ·  %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{224, 242, 254, 245})
+		drawText(img, fSmall, 66, 336, top.RankTitle, color.NRGBA{255, 255, 255, 220})
 
 		drawRoundedGlassPanel(img, 66, 412, 340, 56, 16,
 			color.NRGBA{255, 255, 255, 42}, color.NRGBA{255, 255, 255, 20}, color.NRGBA{255, 255, 255, 75})
 		drawText(img, fSmall, 88, 446, "Messages", color.NRGBA{224, 242, 254, 225})
 		mStr := formatCommaInt(top.Messages)
-		drawText(img, fMono, 384-measureTextWidth(fMono, mStr), 446, mStr, color.NRGBA{255, 255, 255, 255})
+		drawText(img, fRow, 384-measureTextWidth(fRow, mStr), 446, mStr, color.NRGBA{255, 255, 255, 255})
 	} else {
 		drawText(img, fSmall, 66, 260, "No activity recorded yet.", color.NRGBA{224, 242, 254, 220})
 	}
 
-	// Right Frosted Pill Rows (Top 7)
+	// Right Frosted Pill Rows (Top 7 with circular avatars)
 	drawText(img, fSmall, 476, 62, "RANK · SAILOR", color.NRGBA{186, 230, 253, 185})
 	hdrRight := "MSGS       PTS"
 	drawText(img, fSmall, 1136-measureTextWidth(fSmall, hdrRight), 62, hdrRight, color.NRGBA{186, 230, 253, 185})
@@ -609,16 +631,27 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		ry := 84 + i*60
 		drawRoundedGlassPanel(img, 464, float64(ry), 700, 48, 24,
 			color.NRGBA{255, 255, 255, 36}, color.NRGBA{255, 255, 255, 16}, color.NRGBA{255, 255, 255, 58})
-		drawText(img, fMono, 492, ry+31, fmt.Sprintf("%02d", e.Position), color.NRGBA{186, 230, 253, 255})
-		drawText(img, fRow, 540, ry+31, truncateRunes(e.DisplayName, 20), color.NRGBA{255, 255, 255, 255})
+		drawText(img, fSemi, 490, ry+30, fmt.Sprintf("%02d", e.Position), color.NRGBA{186, 230, 253, 255})
+
+		letter := "S"
+		if rns := []rune(e.DisplayName); len(rns) > 0 {
+			letter = string(rns[0])
+		}
+		var rowAvatar []byte
+		if avatars != nil {
+			rowAvatar = avatars[e.UserID]
+		}
+		drawAvatarCircle(img, 542, ry+24, 16, rowAvatar, letter, fSemi)
+
+		drawText(img, fRow, 574, ry+31, truncateRunes(e.DisplayName, 18), color.NRGBA{255, 255, 255, 255})
 
 		msgsStr := formatCompactNum(e.Messages)
 		ptsStr := formatCommaInt(e.Points)
-		drawText(img, fMono, 1020-measureTextWidth(fMono, msgsStr), ry+31, msgsStr, color.NRGBA{224, 242, 254, 210})
-		drawText(img, fMono, 1136-measureTextWidth(fMono, ptsStr), ry+31, ptsStr, color.NRGBA{255, 255, 255, 255})
+		drawText(img, fSemi, 1020-measureTextWidth(fSemi, msgsStr), ry+30, msgsStr, color.NRGBA{224, 242, 254, 215})
+		drawText(img, fRow, 1136-measureTextWidth(fRow, ptsStr), ry+31, ptsStr, color.NRGBA{255, 255, 255, 255})
 	}
 
-	footer := fmt.Sprintf("Group Only · %d tracked sailors · Powered by SEAL", totalMembers)
+	footer := fmt.Sprintf("Group Only · %d tracked sailors · Powered by @sealchats", totalMembers)
 	drawText(img, fSmall, 476, 520, footer, color.NRGBA{186, 230, 253, 175})
 
 	var buf bytes.Buffer

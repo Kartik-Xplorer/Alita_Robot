@@ -22,7 +22,7 @@ import (
 
 var cleanCmdModule = moduleStruct{
 	moduleName:   "CleanCmd",
-	handlerGroup: 10,
+	handlerGroup: 22,
 }
 
 type cleanCmdEntry struct {

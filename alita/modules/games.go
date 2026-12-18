@@ -24,7 +24,7 @@ import (
 
 var gamesModule = moduleStruct{
 	moduleName:   "Games",
-	handlerGroup: 11,
+	handlerGroup: 23,
 }
 
 type gamePlayer struct {
@@ -96,7 +96,6 @@ type sealWordGame struct {
 	allowed   map[int64]string
 	target    string
 	guesses   []sealWordGuess
-	maxTries  int
 	lobbyTmr  *time.Timer
 }
 
@@ -565,17 +564,24 @@ func renderSealWordBoard(g *sealWordGame) string {
 		modeLabel = "Crew (" + strings.Join(names, ", ") + ")"
 	}
 
+	const maxVisibleRows = 12
 	var rows []string
-	for _, gs := range g.guesses {
+	startIdx := 0
+	if len(g.guesses) > maxVisibleRows {
+		startIdx = len(g.guesses) - maxVisibleRows
+		rows = append(rows, fmt.Sprintf("<i>… %d earlier guesses</i>", startIdx))
+	}
+	for i := startIdx; i < len(g.guesses); i++ {
+		gs := g.guesses[i]
 		rows = append(rows, fmt.Sprintf("%s  <code>%s</code> <i>(%s)</i>", gs.tiles, strings.ToUpper(gs.word), html.EscapeString(gs.by)))
 	}
-	for i := len(g.guesses); i < g.maxTries; i++ {
+	if len(g.guesses) == 0 {
 		rows = append(rows, "⬜⬜⬜⬜⬜")
 	}
 
 	return fmt.Sprintf(
-		"🦭 <b>SEALWORD</b> · <i>%s</i>\n\n%s\n\n<i>Type any 5-letter English word to guess! (%d/%d)</i>",
-		modeLabel, strings.Join(rows, "\n"), len(g.guesses), g.maxTries,
+		"🦭 <b>SEALWORD</b> · <i>%s</i>\n\n%s\n\n<i>Type any 5-letter English word to guess! (Guesses: %d)</i>",
+		modeLabel, strings.Join(rows, "\n"), len(g.guesses),
 	)
 }
 
@@ -648,13 +654,12 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 
 	target := sealWordTargets[defaultGames.randIntN(len(sealWordTargets))]
 	g := &sealWordGame{
-		chatID:   chat.Id,
-		hostID:   user.Id,
-		mode:     mode,
-		inLobby:  inLobby,
-		allowed:  allowed,
-		target:   target,
-		maxTries: 6,
+		chatID:  chat.Id,
+		hostID:  user.Id,
+		mode:    mode,
+		inLobby: inLobby,
+		allowed: allowed,
+		target:  target,
 	}
 	defaultGames.sealWords[chat.Id] = g
 	defaultGames.mu.Unlock()
@@ -713,12 +718,11 @@ func (m *gamesManager) processSealWordGuess(chatID, userID int64, userName, rawG
 		board := renderSealWordBoard(g)
 		delete(m.sealWords, chatID)
 		crew.RecordGameWin(chatID, userID, userName, "", "sealword", g.target)
-		return true, board, fmt.Sprintf("🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in %d/%d tries!", html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), g.maxTries)
-	}
-	if len(g.guesses) >= g.maxTries {
-		board := renderSealWordBoard(g)
-		delete(m.sealWords, chatID)
-		return true, board, fmt.Sprintf("🌊 <b>SEALWORD OVER!</b>\n\nOut of tries! The word was <code>%s</code>.", strings.ToUpper(g.target))
+		guessWord := "guesses"
+		if len(g.guesses) == 1 {
+			guessWord = "guess"
+		}
+		return true, board, fmt.Sprintf("🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!", html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), guessWord)
 	}
 	return true, renderSealWordBoard(g), ""
 }

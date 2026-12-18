@@ -18,6 +18,11 @@ func TestWordlist_SealWordTargetsAreValid5Letters(t *testing.T) {
 			t.Fatalf("sealWordTargets entry %q not in validWordsMap", w)
 		}
 	}
+	for _, extra := range []string{"clips", "seals", "whales", "dolphins", "splashing"} {
+		if !isValidEnglishWord(extra) {
+			t.Fatalf("expected common English word %q to be valid", extra)
+		}
+	}
 }
 
 func TestLetterTide_FirstWordSetsAnchorAndDifficultyScales(t *testing.T) {
@@ -75,31 +80,36 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 	}
 
 	m := newGamesManager()
-	// Solo mode: only user 10 can guess.
+	// Solo mode: only user 10 can guess, unlimited guesses, counts guesses taken.
 	m.sealWords[-1002] = &sealWordGame{
-		chatID:   -1002,
-		hostID:   10,
-		mode:     swSolo,
-		allowed:  map[int64]string{10: "Alice"},
-		target:   "whale",
-		maxTries: 6,
+		chatID:  -1002,
+		hostID:  10,
+		mode:    swSolo,
+		allowed: map[int64]string{10: "Alice"},
+		target:  "whale",
 	}
 	if handled, _, _ := m.processSealWordGuess(-1002, 20, "Bob", "coral"); handled {
 		t.Fatalf("expected solo SealWord to ignore other users")
 	}
+	// Make 7 guesses before solving on guess #8 (verifies unlimited guesses).
+	for _, g := range []string{"clips", "seals", "coral", "shark", "pearl", "tides", "waves"} {
+		handled, _, doneMsg := m.processSealWordGuess(-1002, 10, "Alice", g)
+		if !handled || doneMsg != "" {
+			t.Fatalf("expected guess %q to continue game, got handled=%v done=%q", g, handled, doneMsg)
+		}
+	}
 	handled, _, doneMsg := m.processSealWordGuess(-1002, 10, "Alice", "whale")
-	if !handled || !strings.Contains(doneMsg, "SEALWORD SOLVED!") {
-		t.Fatalf("expected Alice to solve solo SealWord, got handled=%v done=%q", handled, doneMsg)
+	if !handled || !strings.Contains(doneMsg, "8 guesses") {
+		t.Fatalf("expected Alice to solve solo SealWord in 8 guesses, got handled=%v done=%q", handled, doneMsg)
 	}
 
 	// Few-players mode: user 10 and 20 allowed, user 30 ignored.
 	m.sealWords[-1003] = &sealWordGame{
-		chatID:   -1003,
-		hostID:   10,
-		mode:     swFew,
-		allowed:  map[int64]string{10: "Alice", 20: "Bob"},
-		target:   "shark",
-		maxTries: 6,
+		chatID:  -1003,
+		hostID:  10,
+		mode:    swFew,
+		allowed: map[int64]string{10: "Alice", 20: "Bob"},
+		target:  "shark",
 	}
 	if handled, _, _ := m.processSealWordGuess(-1003, 30, "Eve", "coral"); handled {
 		t.Fatalf("expected non-invited user to be ignored in few-players mode")

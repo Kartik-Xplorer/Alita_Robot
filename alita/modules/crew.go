@@ -24,7 +24,7 @@ import (
 
 var crewModule = moduleStruct{
 	moduleName:   "Crew",
-	handlerGroup: 12,
+	handlerGroup: 24,
 }
 
 type cachedAvatar struct {
@@ -77,20 +77,24 @@ func fetchUserAvatarBytes(b *gotgbot.Bot, userID int64) []byte {
 	}
 	avatarCacheMu.Unlock()
 
-	photos, err := b.GetUserProfilePhotos(userID, &gotgbot.GetUserProfilePhotosOpts{Limit: 1})
-	if err != nil || photos == nil || len(photos.Photos) == 0 || len(photos.Photos[0]) == 0 {
-		return nil
+	var fileID string
+	if photos, err := b.GetUserProfilePhotos(userID, &gotgbot.GetUserProfilePhotosOpts{Limit: 1}); err == nil && photos != nil && len(photos.Photos) > 0 && len(photos.Photos[0]) > 0 {
+		// Pick smallest photo >= 160px for fast rendering.
+		sizes := photos.Photos[0]
+		fileID = sizes[0].FileId
+		if len(sizes) > 1 {
+			fileID = sizes[1].FileId
+		}
+	} else if c, err := b.GetChat(userID, nil); err == nil && c != nil && c.Photo != nil {
+		fileID = c.Photo.SmallFileId
 	}
-
-	// Pick smallest photo >= 160px (usually index 0 or 1) for fast rendering.
-	sizes := photos.Photos[0]
-	fileID := sizes[0].FileId
-	if len(sizes) > 1 {
-		fileID = sizes[1].FileId
+	if fileID == "" {
+		return nil
 	}
 
 	tgFile, err := b.GetFile(fileID, nil)
 	if err != nil || tgFile == nil || tgFile.FilePath == "" {
+		log.Debugf("[Crew] GetFile failed for user %d: %v", userID, err)
 		return nil
 	}
 
@@ -98,10 +102,12 @@ func fetchUserAvatarBytes(b *gotgbot.Bot, userID int64) []byte {
 	client := &http.Client{Timeout: 4 * time.Second}
 	resp, err := client.Get(fileURL)
 	if err != nil {
+		log.Debugf("[Crew] Avatar download failed for user %d: %v", userID, err)
 		return nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		log.Debugf("[Crew] Avatar HTTP status %d for user %d", resp.StatusCode, userID)
 		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
@@ -116,6 +122,27 @@ func fetchUserAvatarBytes(b *gotgbot.Bot, userID int64) []byte {
 	avatarCache[userID] = cachedAvatar{data: data, expiresAt: now.Add(10 * time.Minute)}
 	avatarCacheMu.Unlock()
 	return data
+}
+
+func fetchAvatarsBatch(b *gotgbot.Bot, entries []crew.CrewboardEntry, limit int) map[int64][]byte {
+	n := min(limit, len(entries))
+	out := make(map[int64][]byte, n)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		uid := entries[i].UserID
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if data := fetchUserAvatarBytes(b, uid); len(data) > 0 {
+				mu.Lock()
+				out[uid] = data
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 func (moduleStruct) cmdPassport(b *gotgbot.Bot, ctx *ext.Context) error {
@@ -221,7 +248,8 @@ func (moduleStruct) cmdCrewboard(b *gotgbot.Bot, ctx *ext.Context) error {
 	if groupTitle == "" {
 		groupTitle = "This Harbour"
 	}
-	pngBytes, err := renderCrewboardPNG(groupTitle, entries, totalMembers)
+	avatars := fetchAvatarsBatch(b, entries, 7)
+	pngBytes, err := renderCrewboardPNG(groupTitle, entries, totalMembers, avatars)
 	if err != nil {
 		log.Errorf("[Crew] renderCrewboardPNG failed: %v", err)
 		_, _ = msg.Reply(b, "🦑 Oh, tentacles! Could not render Crewboard.", nil)

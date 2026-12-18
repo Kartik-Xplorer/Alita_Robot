@@ -60,7 +60,7 @@ func TestRenderCrewboardPNG(t *testing.T) {
 		{Position: 3, UserID: 3, DisplayName: "Coral", Messages: 980, Points: 1920, Wins: 8, RankTitle: "Quartermaster"},
 	}
 
-	data, err := renderCrewboardPNG("SealChats Community", entries, 148)
+	data, err := renderCrewboardPNG("SealChats Community", entries, 148, nil)
 	if err != nil {
 		t.Fatalf("renderCrewboardPNG() error = %v", err)
 	}

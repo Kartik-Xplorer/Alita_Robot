@@ -386,7 +386,7 @@ language_flag: 🇮🇳
 language_name: हिन्दी
 
 help_help_msg:
-  "🧭 कप्तान की लॉगबुक — समुद्र में खो गए? चिंता न करें। SealedAgent के लिए आपका नेविगेशन चार्ट, SEAL द्वारा संचालित।
+  "🧭 कप्तान की लॉगबुक — समुद्र में खो गए? चिंता न करें। SealedAgent के लिए आपका नेविगेशन चार्ट, @sealchats द्वारा संचालित।
 
   *नेविगेशन कमांड:*
 
@@ -1592,7 +1592,7 @@ language_help_translate: "अनुवाद में मदद करें �
 language_invalid_selection: "अमान्य भाषा चयन।"
 
 # Help module keys
-help_about: "🦭 <b>SealedAgent</b> (@%s) एक बुद्धिमान और विश्वसनीय कम्युनिटी मॉडरेशन साथी है, जो <b>SEAL</b> द्वारा संचालित है।
+help_about: "🦭 <b>SealedAgent</b> (@%s) एक बुद्धिमान और विश्वसनीय कम्युनिटी मॉडरेशन साथी है, जो <b>@sealchats</b> द्वारा संचालित है।
 
 
   आपके समुदाय को सुरक्षित, व्यवस्थित और शांत जल में रखने के लिए बनाया गया है।
@@ -1632,10 +1632,10 @@ help_configuration_step-2: "ठीक है, बहुत अच्छा!
 
   ▫️ पुष्टि करें"
 help_configuration_step-3: "बहुत बढ़िया!\n\nअब SealedAgent उपयोग के लिए तैयार है!\nसभी कमांड / से शुरू होते हैं\n\nअगर आपको मुझे अपने ग्रुप में सेट करने में कोई परेशानी हो रही है, तो बेझिझक @synqd से संपर्क करें।\nहमें आपकी मदद करके खुशी होगी।"
-help_donatetext: "SealedAgent का समर्थन करने के लिए धन्यवाद!\nSEAL द्वारा संचालित — आपका सहयोग बुनियादी ढांचे को तेज़, विश्वसनीय और लगातार बेहतर बनाए रखने में मदद करता है।\nयोगदान करने या अधिक जानने के लिए, कृपया @synqd से संपर्क करें।"
+help_donatetext: "SealedAgent का समर्थन करने के लिए धन्यवाद!\n@sealchats द्वारा संचालित — आपका सहयोग बुनियादी ढांचे को तेज़, विश्वसनीय और लगातार बेहतर बनाए रखने में मदद करता है।\nयोगदान करने या अधिक जानने के लिए, कृपया @synqd से संपर्क करें।"
 help_pm_questions: "हेलो :) अगर आपके पास मेरे उपयोग के बारे में कोई सवाल है तो मुझे PM करें!"
 help_config_private_only: कॉन्फ़िगरेशन केवल प्राइवेट में काम करता है
-help_info_about_header: "SealedAgent के बारे में 🦭\n\nSEAL द्वारा संचालित। यहां वह सब कुछ है जो आपको जानना चाहिए।"
+help_info_about_header: "SealedAgent के बारे में 🦭\n\n@sealchats द्वारा संचालित। यहां वह सब कुछ है जो आपको जानना चाहिए।"
 help_news_channel_text: "SealedAgent के नवीनतम अपडेट और SEAL घोषणाओं के लिए <a href='https://t.me/sealchats'>@sealchats</a> से जुड़ें।"
 help_all_commands_usage: "सभी कमांड / से शुरू होते हैं"
 help_button_about_me: "मेरे बारे में 👨‍💻"
@@ -1646,7 +1646,7 @@ help_button_about: "बारे में ✨"
 help_button_add_to_chat: "➕ मुझे चैट में जोड़ें!"
 help_button_add_alita: "➕ SealedAgent को चैट में जोड़ें!"
 help_button_share: "📤 साझा करें"
-help_share_text: "SealedAgent — SEAL द्वारा संचालित एक बुद्धिमान Telegram कम्युनिटी मॉडरेशन साथी।"
+help_share_text: "SealedAgent — @sealchats द्वारा संचालित एक बुद्धिमान Telegram कम्युनिटी मॉडरेशन साथी।"
 help_about_panel_hint: "\n\n📊 एडमिन: संदेश बॉक्स के बगल वाले मेनू बटन से कभी भी डैशबोर्ड खोलें।"
 help_button_commands_help: "📚 कमांड और सहायता"
 help_button_language: "भाषा 🌏"
@@ -1658,7 +1658,7 @@ help_markdown_help_button: "मार्कडाउन सहायता"
 help_markdown_formatting_button: "मार्कडाउन फॉर्मेटिंग"
 help_fillings_button: "फिलिंग्स"
 help_random_content_button: "रैंडम कंटेंट"
-help_bot_intro: "🦭 अहोय, इंसान!\n\nमैं SealedAgent हूं, आपका दोस्ताना सील और इन सामुदायिक जलक्षेत्रों का संरक्षक।\n\nमैं स्पैम को बंदरगाह से बाहर रखता हूं, मुसीबतों पर नज़र रखता हूं और क्रू को सुचारू रूप से चलाने में मदद करता हूं।\n\nआराम से बैठिए और चलिए कुछ लहरें उठाते हैं!\n\n⚓ SEAL द्वारा संचालित।\n"
+help_bot_intro: "🦭 अहोय, इंसान!\n\nमैं SealedAgent हूं, आपका दोस्ताना सील और इन सामुदायिक जलक्षेत्रों का संरक्षक।\n\nमैं स्पैम को बंदरगाह से बाहर रखता हूं, मुसीबतों पर नज़र रखता हूं और क्रू को सुचारू रूप से चलाने में मदद करता हूं।\n\nआराम से बैठिए और चलिए कुछ लहरें उठाते हैं!\n\n⚓ @sealchats द्वारा संचालित।\n"
 
 # Bot updates keys
 bot_updates_creators_plug: "\nSEAL के अपडेट और समाचारों के लिए @sealchats को फॉलो करें।"
@@ -1728,7 +1728,7 @@ message_type_unknown: "अज्ञात"
 # Config error messages
 help_pm_intro: |
   नमस्ते %s! 🦭
-  मैं SealedAgent हूं, SEAL द्वारा संचालित।
+  मैं SealedAgent हूं, @sealchats द्वारा संचालित।
 
   मैं आपका बुद्धिमान कम्युनिटी मॉडरेशन साथी हूं, जो आपके ग्रुप को सुरक्षित, व्यवस्थित और सुचारू रूप से चलाने में मदद करता है।
   मेरे पास फ्लड कंट्रोल, वार्निंग सिस्टम, नोट्स, फ़िल्टर, CAPTCHA सत्यापन और बहुत कुछ है।

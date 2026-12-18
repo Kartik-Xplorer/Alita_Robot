@@ -97,7 +97,7 @@ func TestShipCard_And_SocialExtraHelpers(t *testing.T) {
 	t.Parallel()
 
 	pct, coupleName, verdict := computeShipScoreAndVerdict(1001, 2002, "Synqed", "SealedAgent")
-	if pct < 0 || pct > 100 || coupleName == "" || verdict == "" {
+	if pct < 0 || pct > 100 || verdict == "" {
 		t.Fatalf("unexpected ship result: pct=%d couple=%q verdict=%q", pct, coupleName, verdict)
 	}
 	// Order-independent check

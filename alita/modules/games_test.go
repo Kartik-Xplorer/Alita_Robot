@@ -146,8 +146,15 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 		target:    "land",
 	}
 	r4 := m.processSealWordInput(-1004, 10, "Alice", "love")
-	if !r4.accepted || !strings.Contains(r4.boardText, "4-letter mode") || !strings.Contains(r4.boardText, "LOVE") {
-		t.Fatalf("expected 4-letter native board, got accepted=%v text=%q", r4.accepted, r4.boardText)
+	if !r4.accepted || !strings.Contains(r4.boardText, "4-letter mode") || len(r4.boardKB.InlineKeyboard) != 2 || len(r4.boardKB.InlineKeyboard[0]) != 4 {
+		t.Fatalf("expected 4-letter colored-box board, got accepted=%v rows=%d cols=%d text=%q", r4.accepted, len(r4.boardKB.InlineKeyboard), len(r4.boardKB.InlineKeyboard[0]), r4.boardText)
+	}
+	// Verify button styles for "love" against target "land": L=success, O=danger, V=danger, E=danger
+	wantStyles := []string{"success", "danger", "danger", "danger"}
+	for i, btn := range r4.boardKB.InlineKeyboard[0] {
+		if btn.Style != wantStyles[i] {
+			t.Fatalf("tile %d (%s) style = %q, want %q", i, btn.Text, btn.Style, wantStyles[i])
+		}
 	}
 	endText, endMsgID, ok := m.giveUpSealWord(-1004)
 	if !ok || endMsgID != 55 || !strings.Contains(endText, "LAND") {

@@ -463,6 +463,20 @@ func (moduleStruct) cbLetterTide(b *gotgbot.Bot, ctx *ext.Context) error {
 		return answerInvalidCallback(b, ctx, query)
 	}
 	action, _ := decoded.Field("a")
+	if action == "tile" {
+		mark, _ := decoded.Field("m")
+		tip := "Type a word in chat to guess!"
+		switch mark {
+		case "G":
+			tip = "Green: right letter in the right spot!"
+		case "Y":
+			tip = "Blue: right letter in the wrong spot!"
+		case "B":
+			tip = "Red: letter is not in the word."
+		}
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: tip})
+		return ext.EndGroups
+	}
 	chatStr, _ := decoded.Field("c")
 	chatID, err := strconv.ParseInt(chatStr, 10, 64)
 	if err != nil {
@@ -597,17 +611,7 @@ func summarizeSealWordTiles(tiles string) (exact, wrongSpot, miss int) {
 	return exact, wrongSpot, miss
 }
 
-func renderSealWordBoardKeyboard(chatID int64) gotgbot.InlineKeyboardMarkup {
-	return gotgbot.InlineKeyboardMarkup{
-		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-			{
-				{Text: "🏳️ Give Up (Reveal Word)", CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "giveup", "c": strconv.FormatInt(chatID, 10)})},
-			},
-		},
-	}
-}
-
-func renderSealWordBoard(g *sealWordGame, solved bool) string {
+func renderSealWordBoardAndKeyboard(g *sealWordGame, solved bool) (string, gotgbot.InlineKeyboardMarkup) {
 	wordLen := g.wordLen
 	if wordLen < 4 || wordLen > 7 {
 		wordLen = 5
@@ -631,35 +635,94 @@ func renderSealWordBoard(g *sealWordGame, solved bool) string {
 		guessLabel = "guess"
 	}
 
-	var rows []string
-	for _, gs := range g.guesses {
-		rows = append(rows, fmt.Sprintf("%s  <code>%s</code>", gs.tiles, strings.ToUpper(gs.word)))
-	}
-	if len(g.guesses) == 0 {
-		rows = append(rows, strings.Repeat("⬜", wordLen))
+	const maxButtonRows = 10
+	startIdx := 0
+	if len(g.guesses) > maxButtonRows {
+		startIdx = len(g.guesses) - maxButtonRows
 	}
 
-	boardBlock := "<blockquote>" + strings.Join(rows, "\n") + "</blockquote>"
-	if len(g.guesses) > 10 {
-		boardBlock = "<blockquote expandable>" + strings.Join(rows, "\n") + "</blockquote>"
+	var rows [][]gotgbot.InlineKeyboardButton
+	if len(g.guesses) == 0 {
+		placeholder := make([]gotgbot.InlineKeyboardButton, 0, wordLen)
+		cb := encodeCallbackData("game_sw", map[string]string{"a": "tile", "m": "E"})
+		for col := 0; col < wordLen; col++ {
+			placeholder = append(placeholder, gotgbot.InlineKeyboardButton{
+				Text:         "·",
+				CallbackData: cb,
+			})
+		}
+		rows = append(rows, placeholder)
+	} else {
+		for i := startIdx; i < len(g.guesses); i++ {
+			gs := g.guesses[i]
+			letters := []rune(strings.ToUpper(gs.word))
+			marks := []rune(gs.marks)
+			row := make([]gotgbot.InlineKeyboardButton, 0, wordLen)
+			for col := 0; col < wordLen; col++ {
+				ch := "?"
+				if col < len(letters) {
+					ch = string(letters[col])
+				}
+				mark := 'B'
+				if col < len(marks) {
+					mark = marks[col]
+				}
+				style := "danger"
+				switch mark {
+				case 'G':
+					style = "success"
+				case 'Y':
+					style = "primary"
+				}
+				row = append(row, gotgbot.InlineKeyboardButton{
+					Text:         ch,
+					Style:        style,
+					CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "tile", "m": string(mark)}),
+				})
+			}
+			rows = append(rows, row)
+		}
 	}
+
+	if !solved {
+		rows = append(rows, []gotgbot.InlineKeyboardButton{
+			{Text: "🏳️ Give Up (Reveal Word)", CallbackData: encodeCallbackData("game_sw", map[string]string{"a": "giveup", "c": strconv.FormatInt(g.chatID, 10)})},
+		})
+	}
+
+	kb := gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 
 	header := fmt.Sprintf("🦭 <b>%d-letter mode</b> · <i>%s</i> · %d %s", wordLen, modeLabel, len(g.guesses), guessLabel)
+	earlierBlock := ""
+	if startIdx > 0 {
+		var prevRows []string
+		for i := 0; i < startIdx; i++ {
+			gs := g.guesses[i]
+			prevRows = append(prevRows, fmt.Sprintf("%s  <code>%s</code>", gs.tiles, strings.ToUpper(gs.word)))
+		}
+		earlierBlock = fmt.Sprintf("\n\n<blockquote expandable>%s</blockquote>", strings.Join(prevRows, "\n"))
+	}
+
 	switch {
 	case solved && len(g.guesses) > 0:
 		last := g.guesses[len(g.guesses)-1]
 		return fmt.Sprintf(
-			"%s\n\n%s\n\n🎉 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!",
-			header, boardBlock, html.EscapeString(last.by), strings.ToUpper(g.target), len(g.guesses), guessLabel,
-		)
+			"%s%s\n\n🎉 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!",
+			header, earlierBlock, html.EscapeString(last.by), strings.ToUpper(g.target), len(g.guesses), guessLabel,
+		), kb
 	case len(g.guesses) == 0:
 		return fmt.Sprintf(
-			"%s\n\n%s\n\n<i>Type any %d-letter word to start!</i>",
-			header, boardBlock, wordLen,
-		)
+			"%s\n<i>Type any %d-letter word to start!</i>",
+			header, wordLen,
+		), kb
 	default:
-		return fmt.Sprintf("%s\n\n%s", header, boardBlock)
+		return header + earlierBlock, kb
 	}
+}
+
+func renderSealWordBoard(g *sealWordGame, solved bool) string {
+	text, _ := renderSealWordBoardAndKeyboard(g, solved)
+	return text
 }
 
 func renderSealWordLobby(g *sealWordGame) (string, gotgbot.InlineKeyboardMarkup) {
@@ -784,8 +847,8 @@ func (moduleStruct) cmdSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.EndGroups
 	}
 
-	kb := renderSealWordBoardKeyboard(chat.Id)
-	sent, err := msg.Reply(b, renderSealWordBoard(g, false), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
+	boardText, kb := renderSealWordBoardAndKeyboard(g, false)
+	sent, err := msg.Reply(b, boardText, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
 	if err != nil {
 		defaultGames.mu.Lock()
 		delete(defaultGames.sealWords, chat.Id)
@@ -804,6 +867,7 @@ type sealWordInputResult struct {
 	prevMsgID    int64
 	rejectReason string
 	boardText    string
+	boardKB      gotgbot.InlineKeyboardMarkup
 	doneMsg      string
 }
 
@@ -853,7 +917,7 @@ func (m *gamesManager) processSealWordInput(chatID, userID int64, userName, rawG
 	prevMsgID := g.messageID
 
 	if word == g.target {
-		board := renderSealWordBoard(g, true)
+		board, kb := renderSealWordBoardAndKeyboard(g, true)
 		delete(m.sealWords, chatID)
 		crew.RecordGameWin(chatID, userID, userName, "", "sealword", g.target)
 		guessWord := "guesses"
@@ -865,16 +929,19 @@ func (m *gamesManager) processSealWordInput(chatID, userID int64, userName, rawG
 			solved:    true,
 			prevMsgID: prevMsgID,
 			boardText: board,
+			boardKB:   kb,
 			doneMsg: fmt.Sprintf(
 				"🎉 <b>SEALWORD SOLVED!</b>\n\n🦭 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!",
 				html.EscapeString(userName), strings.ToUpper(g.target), len(g.guesses), guessWord,
 			),
 		}
 	}
+	board, kb := renderSealWordBoardAndKeyboard(g, false)
 	return sealWordInputResult{
 		accepted:  true,
 		prevMsgID: prevMsgID,
-		boardText: renderSealWordBoard(g, false),
+		boardText: board,
+		boardKB:   kb,
 	}
 }
 
@@ -923,6 +990,20 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 		return answerInvalidCallback(b, ctx, query)
 	}
 	action, _ := decoded.Field("a")
+	if action == "tile" {
+		mark, _ := decoded.Field("m")
+		tip := "Type a word in chat to guess!"
+		switch mark {
+		case "G":
+			tip = "Green: right letter in the right spot!"
+		case "Y":
+			tip = "Blue: right letter in the wrong spot!"
+		case "B":
+			tip = "Red: letter is not in the word."
+		}
+		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: tip})
+		return ext.EndGroups
+	}
 	chatStr, _ := decoded.Field("c")
 	chatID, err := strconv.ParseInt(chatStr, 10, 64)
 	if err != nil {
@@ -982,8 +1063,7 @@ func (moduleStruct) cbSealWord(b *gotgbot.Bot, ctx *ext.Context) error {
 			return ext.EndGroups
 		}
 		g.inLobby = false
-		board := renderSealWordBoard(g, false)
-		boardKb := renderSealWordBoardKeyboard(chatID)
+		board, boardKb := renderSealWordBoardAndKeyboard(g, false)
 		msgID := g.messageID
 		defaultGames.mu.Unlock()
 		_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{Text: "🦭 SealWord started!"})
@@ -1133,14 +1213,9 @@ func (moduleStruct) handleGameInput(b *gotgbot.Bot, ctx *ext.Context) error {
 		return ext.ContinueGroups
 	}
 
-	var opts *gotgbot.SendMessageOpts
-	if res.solved {
-		opts = &gotgbot.SendMessageOpts{ParseMode: formatting.HTML}
-	} else {
-		opts = &gotgbot.SendMessageOpts{
-			ParseMode:   formatting.HTML,
-			ReplyMarkup: renderSealWordBoardKeyboard(chat.Id),
-		}
+	opts := &gotgbot.SendMessageOpts{
+		ParseMode:   formatting.HTML,
+		ReplyMarkup: res.boardKB,
 	}
 
 	if sent, err := msg.Reply(b, res.boardText, opts); err == nil && sent != nil {
@@ -1159,12 +1234,8 @@ func (moduleStruct) handleGameInput(b *gotgbot.Bot, ctx *ext.Context) error {
 			_, _ = b.DeleteMessage(chat.Id, prevID, nil)
 		}
 	} else if res.prevMsgID != 0 {
-		var kbPtr *gotgbot.InlineKeyboardMarkup
-		if !res.solved {
-			kb := renderSealWordBoardKeyboard(chat.Id)
-			kbPtr = &kb
-		}
-		editGameMessage(b, chat.Id, res.prevMsgID, res.boardText, kbPtr)
+		kb := res.boardKB
+		editGameMessage(b, chat.Id, res.prevMsgID, res.boardText, &kb)
 		if res.doneMsg != "" {
 			_, _ = msg.Reply(b, res.doneMsg, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 		}

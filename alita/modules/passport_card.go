@@ -691,9 +691,9 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 
 	const W, H = 1200, 540
 	img := drawOceanCanvas(W, H,
-		color.NRGBA{7, 48, 86, 255},
-		color.NRGBA{9, 29, 56, 255},
-		color.NRGBA{5, 18, 36, 255},
+		color.NRGBA{14, 165, 233, 255}, // #0ea5e9
+		color.NRGBA{2, 132, 199, 255},  // #0284c7
+		color.NRGBA{12, 74, 110, 255},  // #0c4a6e
 	)
 
 	fHead := newFace(fontBold, 26)
@@ -709,11 +709,11 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		}
 	}()
 
-	// Left Glossy #1 Spotlight Card
+	// Left Glossy #1 Spotlight Card (milky frosted glass matching Passport)
 	drawRoundedGlassPanel(img, 36, 36, 400, 468, 28,
-		color.NRGBA{56, 189, 248, 120}, color.NRGBA{2, 132, 199, 95}, color.NRGBA{255, 255, 255, 90})
+		color.NRGBA{255, 255, 255, 58}, color.NRGBA{12, 74, 110, 48}, color.NRGBA{255, 255, 255, 100})
 	drawText(img, fHead, 66, 86, "CREWBOARD", color.NRGBA{255, 255, 255, 255})
-	drawText(img, fSmall, 66, 114, truncateRunes(sanitizeRenderText(fontRegular, groupTitle, "This Harbour"), 26), color.NRGBA{224, 242, 254, 215})
+	drawText(img, fSmall, 66, 114, truncateRunes(sanitizeRenderText(fontRegular, groupTitle, "This Harbour"), 26), color.NRGBA{240, 249, 255, 235})
 
 	if len(entries) > 0 {
 		top := entries[0]
@@ -728,32 +728,32 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 		}
 		drawAvatarCircle(img, 108, 212, 42, topAvatar, firstChar, fHead)
 
-		drawText(img, fSemi, 170, 196, "RANK #01 · TOP SAILOR", color.NRGBA{186, 230, 253, 245})
+		drawText(img, fSemi, 170, 196, "RANK #01 · TOP SAILOR", color.NRGBA{224, 242, 254, 250})
 		drawText(img, fTitle, 170, 234, truncateRunes(topName, 14), color.NRGBA{255, 255, 255, 255})
-		drawText(img, fSemi, 66, 304, fmt.Sprintf("%s pts  ·  %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{224, 242, 254, 245})
-		drawText(img, fSmall, 66, 336, top.RankTitle, color.NRGBA{255, 255, 255, 220})
+		drawText(img, fSemi, 66, 304, fmt.Sprintf("%s pts  ·  %d wins", formatCommaInt(top.Points), top.Wins), color.NRGBA{255, 255, 255, 245})
+		drawText(img, fSmall, 66, 336, top.RankTitle, color.NRGBA{224, 242, 254, 235})
 
 		drawRoundedGlassPanel(img, 66, 412, 340, 56, 16,
-			color.NRGBA{255, 255, 255, 42}, color.NRGBA{255, 255, 255, 20}, color.NRGBA{255, 255, 255, 75})
-		drawText(img, fSmall, 88, 446, "Messages", color.NRGBA{224, 242, 254, 225})
+			color.NRGBA{255, 255, 255, 48}, color.NRGBA{255, 255, 255, 24}, color.NRGBA{255, 255, 255, 88})
+		drawText(img, fSmall, 88, 446, "Messages", color.NRGBA{240, 249, 255, 240})
 		mStr := formatCommaInt(top.Messages)
 		drawText(img, fRow, 384-measureTextWidth(fRow, mStr), 446, mStr, color.NRGBA{255, 255, 255, 255})
 	} else {
-		drawText(img, fSmall, 66, 260, "No activity recorded yet.", color.NRGBA{224, 242, 254, 220})
+		drawText(img, fSmall, 66, 260, "No activity recorded yet.", color.NRGBA{240, 249, 255, 235})
 	}
 
 	// Right Frosted Pill Rows (Top 7 with circular avatars)
-	drawText(img, fSmall, 476, 62, "RANK · SAILOR", color.NRGBA{186, 230, 253, 185})
+	drawText(img, fSmall, 476, 62, "RANK · SAILOR", color.NRGBA{240, 249, 255, 220})
 	hdrRight := "MSGS       PTS"
-	drawText(img, fSmall, 1136-measureTextWidth(fSmall, hdrRight), 62, hdrRight, color.NRGBA{186, 230, 253, 185})
+	drawText(img, fSmall, 1136-measureTextWidth(fSmall, hdrRight), 62, hdrRight, color.NRGBA{240, 249, 255, 220})
 
 	limit := min(7, len(entries))
 	for i := 0; i < limit; i++ {
 		e := entries[i]
 		ry := 84 + i*60
 		drawRoundedGlassPanel(img, 464, float64(ry), 700, 48, 24,
-			color.NRGBA{255, 255, 255, 36}, color.NRGBA{255, 255, 255, 16}, color.NRGBA{255, 255, 255, 58})
-		drawText(img, fSemi, 490, ry+30, fmt.Sprintf("%02d", e.Position), color.NRGBA{186, 230, 253, 255})
+			color.NRGBA{255, 255, 255, 46}, color.NRGBA{255, 255, 255, 24}, color.NRGBA{255, 255, 255, 82})
+		drawText(img, fSemi, 490, ry+30, fmt.Sprintf("%02d", e.Position), color.NRGBA{224, 242, 254, 255})
 
 		rowName := sanitizeRenderText(fontSemiBold, e.DisplayName, "Sailor")
 		letter := "S"
@@ -770,12 +770,12 @@ func renderCrewboardPNG(groupTitle string, entries []crew.CrewboardEntry, totalM
 
 		msgsStr := formatCompactNum(e.Messages)
 		ptsStr := formatCommaInt(e.Points)
-		drawText(img, fSemi, 1020-measureTextWidth(fSemi, msgsStr), ry+30, msgsStr, color.NRGBA{224, 242, 254, 215})
+		drawText(img, fSemi, 1020-measureTextWidth(fSemi, msgsStr), ry+30, msgsStr, color.NRGBA{240, 249, 255, 235})
 		drawText(img, fRow, 1136-measureTextWidth(fRow, ptsStr), ry+31, ptsStr, color.NRGBA{255, 255, 255, 255})
 	}
 
 	footer := fmt.Sprintf("Group Only · %d tracked sailors · Powered by @sealchats", totalMembers)
-	drawText(img, fSmall, 476, 520, footer, color.NRGBA{186, 230, 253, 175})
+	drawText(img, fSmall, 476, 520, footer, color.NRGBA{224, 242, 254, 215})
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {

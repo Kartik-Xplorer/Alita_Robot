@@ -180,16 +180,19 @@ func TestPostInitSetsCommandsAndStartupMessage(t *testing.T) {
 	if cfg.WorkingMode != "polling" {
 		t.Fatalf("WorkingMode = %q, want polling", cfg.WorkingMode)
 	}
-	if len(client.calls) != 2 {
-		t.Fatalf("got %d bot calls, want setMyCommands and sendMessage", len(client.calls))
+	if len(client.calls) != 3 {
+		t.Fatalf("got %d bot calls, want 2 setMyCommands and sendMessage", len(client.calls))
 	}
 	if client.calls[0].method != "setMyCommands" {
 		t.Fatalf("first call = %s, want setMyCommands", client.calls[0].method)
 	}
-	if client.calls[1].method != "sendMessage" {
-		t.Fatalf("second call = %s, want sendMessage", client.calls[1].method)
+	if client.calls[1].method != "setMyCommands" {
+		t.Fatalf("second call = %s, want setMyCommands (group scope)", client.calls[1].method)
 	}
-	if got := client.calls[1].params["chat_id"]; got != int64(-100123) {
+	if client.calls[2].method != "sendMessage" {
+		t.Fatalf("third call = %s, want sendMessage", client.calls[2].method)
+	}
+	if got := client.calls[2].params["chat_id"]; got != int64(-100123) {
 		t.Fatalf("startup message chat_id = %#v, want MessageDump", got)
 	}
 	// The panel is disabled by default: postInit must leave the menu button as

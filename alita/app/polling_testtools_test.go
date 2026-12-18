@@ -270,8 +270,8 @@ func TestRunWebhookForkRegistersWebhookAndWaits(t *testing.T) {
 	if calls := client.callsFor("deleteWebhook"); len(calls) != 0 {
 		t.Fatalf("deleteWebhook calls = %d, want 0 in webhook mode", len(calls))
 	}
-	if calls := client.callsFor("setMyCommands"); len(calls) != 1 {
-		t.Fatalf("setMyCommands calls = %d, want 1 (postInit ran)", len(calls))
+	if calls := client.callsFor("setMyCommands"); len(calls) != 2 {
+		t.Fatalf("setMyCommands calls = %d, want 2 (postInit ran)", len(calls))
 	}
 
 	want := []string{"http stop", "jobs stop", "aispam drain", "captcha stop", "users drain", "stats flush", "db close", "tracer"}
@@ -317,8 +317,8 @@ func TestRunPollingForkDeletesWebhookAndRegistersUpdaterDrain(t *testing.T) {
 	if calls := client.callsFor("setWebhook"); len(calls) != 0 {
 		t.Fatalf("setWebhook calls = %d, want 0 in polling mode", len(calls))
 	}
-	if calls := client.callsFor("setMyCommands"); len(calls) != 1 {
-		t.Fatalf("setMyCommands calls = %d, want 1 (postInit ran)", len(calls))
+	if calls := client.callsFor("setMyCommands"); len(calls) != 2 {
+		t.Fatalf("setMyCommands calls = %d, want 2 (postInit ran)", len(calls))
 	}
 
 	want := []string{"updater stop", "http stop", "jobs stop", "aispam drain", "captcha stop", "users drain", "stats flush", "db close", "tracer"}

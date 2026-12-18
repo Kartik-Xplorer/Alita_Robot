@@ -548,6 +548,73 @@ func postInit(b *gotgbot.Bot, d *ext.Dispatcher, username string, mode string, c
 	}
 	log.Info("Custom bot commands set for private chats")
 
+	groupCommands := []gotgbot.BotCommand{
+		// Crew & Games
+		{Command: "rank", Description: "View your Crew Passport & Harbour Rank"},
+		{Command: "lb", Description: "View this group's top sailors Crewboard"},
+		{Command: "sealword", Description: "Play 5-letter SealWord guessing game"},
+		{Command: "lettertide", Description: "Start a Letter Tide word battle"},
+		{Command: "fishrush", Description: "Start a Fish Rush reflex duel"},
+		{Command: "endgame", Description: "Stop active game in this group"},
+		{Command: "secrets", Description: "View your unlocked SEAL Magic secrets"},
+		// General & Info
+		{Command: "help", Description: "Open The Captain's Log help menu"},
+		{Command: "commands", Description: "Browse commands by section"},
+		{Command: "info", Description: "View user information"},
+		{Command: "id", Description: "Get user and chat IDs"},
+		{Command: "rules", Description: "Read the group rules"},
+		{Command: "adminlist", Description: "List group administrators"},
+		{Command: "report", Description: "Report a message to group admins"},
+		{Command: "lang", Description: "Change bot language"},
+		{Command: "tr", Description: "Translate a replied message"},
+		{Command: "ud", Description: "Look up a term on Urban Dictionary"},
+		{Command: "wiki", Description: "Search Wikipedia"},
+		{Command: "ping", Description: "Check bot response latency"},
+		// Moderation & Admin
+		{Command: "cleancmd", Description: "Auto-delete /command messages"},
+		{Command: "warn", Description: "Warn a user"},
+		{Command: "warns", Description: "Check a user's warnings"},
+		{Command: "rmwarn", Description: "Remove latest warning from a user"},
+		{Command: "resetwarns", Description: "Clear all warnings for a user"},
+		{Command: "mute", Description: "Mute a user"},
+		{Command: "tmute", Description: "Temporarily mute a user"},
+		{Command: "unmute", Description: "Unmute a user"},
+		{Command: "ban", Description: "Ban a user"},
+		{Command: "tban", Description: "Temporarily ban a user"},
+		{Command: "unban", Description: "Unban a user"},
+		{Command: "kick", Description: "Kick a user from the group"},
+		{Command: "purge", Description: "Delete messages up to replied message"},
+		{Command: "del", Description: "Delete the replied message"},
+		{Command: "pin", Description: "Pin a message"},
+		{Command: "unpin", Description: "Unpin a message"},
+		{Command: "promote", Description: "Promote a member to admin"},
+		{Command: "demote", Description: "Demote an admin"},
+		{Command: "lock", Description: "Lock a message type in the group"},
+		{Command: "unlock", Description: "Unlock a message type in the group"},
+		{Command: "welcome", Description: "Configure welcome messages"},
+		{Command: "goodbye", Description: "Configure goodbye messages"},
+		{Command: "filter", Description: "Add an auto-reply filter"},
+		{Command: "stop", Description: "Remove a filter"},
+		{Command: "save", Description: "Save a group note"},
+		{Command: "get", Description: "Retrieve a saved note"},
+		{Command: "setrules", Description: "Set the group rules"},
+		{Command: "setflood", Description: "Configure anti-flood limit"},
+		{Command: "antiraid", Description: "Toggle anti-raid protection"},
+		{Command: "aispam", Description: "Configure AI spam protection"},
+		{Command: "settings", Description: "Open group settings"},
+	}
+	if _, err := b.SetMyCommands(
+		groupCommands,
+		&gotgbot.SetMyCommandsOpts{
+			Scope:        gotgbot.BotCommandScopeAllGroupChats{},
+			LanguageCode: "en",
+		},
+	); err != nil {
+		log.Warnf("[Bot] Failed to set group commands: %v", err)
+	} else {
+		log.Info("Custom bot commands set for group chats")
+	}
+
 	setPanelMenuButton(b, cfg)
 
 	_, err = b.SendMessage(cfg.MessageDump,

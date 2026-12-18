@@ -37,9 +37,11 @@ var (
 	avatarCache   = make(map[int64]cachedAvatar)
 )
 
-// LoadCrew registers /passport, /crewboard, and passive message tracking across all groups.
+// LoadCrew registers /rank, /passport, /lb, /crewboard, and passive message tracking across all groups.
 func LoadCrew(dispatcher *ext.Dispatcher) {
+	dispatcher.AddHandler(handlers.NewCommand("rank", crewModule.cmdPassport))
 	dispatcher.AddHandler(handlers.NewCommand("passport", crewModule.cmdPassport))
+	dispatcher.AddHandler(handlers.NewCommand("lb", crewModule.cmdCrewboard))
 	dispatcher.AddHandler(handlers.NewCommand("crewboard", crewModule.cmdCrewboard))
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.All, crewModule.watchCrewActivity), crewModule.handlerGroup)
 	log.Info("[Modules] Crew module loaded")
@@ -231,7 +233,7 @@ func (moduleStruct) cmdCrewboard(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	msg, chat := ctx.EffectiveMessage, ctx.EffectiveChat
 	if !isGroupChat(chat) {
-		_, _ = msg.Reply(b, "🌊 Crewboard shows the top sailors of a group. Run /crewboard inside a group!", nil)
+		_, _ = msg.Reply(b, "🌊 Crewboard shows the top sailors of a group. Run /lb inside a group!", nil)
 		return ext.EndGroups
 	}
 

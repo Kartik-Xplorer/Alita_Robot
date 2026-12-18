@@ -633,12 +633,7 @@ func renderSealWordBoard(g *sealWordGame, solved bool) string {
 
 	var rows []string
 	for _, gs := range g.guesses {
-		spaced := strings.Join(strings.Split(strings.ToUpper(gs.word), ""), " ")
-		if g.mode == swSolo {
-			rows = append(rows, fmt.Sprintf("%s  <code>%s</code>", gs.tiles, spaced))
-		} else {
-			rows = append(rows, fmt.Sprintf("%s  <code>%s</code> <i>(%s)</i>", gs.tiles, spaced, html.EscapeString(gs.by)))
-		}
+		rows = append(rows, fmt.Sprintf("%s  <code>%s</code>", gs.tiles, strings.ToUpper(gs.word)))
 	}
 	if len(g.guesses) == 0 {
 		rows = append(rows, strings.Repeat("⬜", wordLen))
@@ -649,30 +644,22 @@ func renderSealWordBoard(g *sealWordGame, solved bool) string {
 		boardBlock = "<blockquote expandable>" + strings.Join(rows, "\n") + "</blockquote>"
 	}
 
-	var footer string
+	header := fmt.Sprintf("🦭 <b>%d-letter mode</b> · <i>%s</i> · %d %s", wordLen, modeLabel, len(g.guesses), guessLabel)
 	switch {
 	case solved && len(g.guesses) > 0:
 		last := g.guesses[len(g.guesses)-1]
-		footer = fmt.Sprintf(
-			"🎉 <b>CORRECT!</b> <code>%s</code> cracked in <b>%d %s</b> by <b>%s</b>!",
-			strings.ToUpper(g.target), len(g.guesses), guessLabel, html.EscapeString(last.by),
+		return fmt.Sprintf(
+			"%s\n\n%s\n\n🎉 <b>%s</b> cracked <code>%s</code> in <b>%d %s</b>!",
+			header, boardBlock, html.EscapeString(last.by), strings.ToUpper(g.target), len(g.guesses), guessLabel,
 		)
-	case len(g.guesses) > 0:
-		last := g.guesses[len(g.guesses)-1]
-		exact, wrongSpot, miss := summarizeSealWordTiles(last.tiles)
-		footer = fmt.Sprintf(
-			"<b>Last word:</b> <code>%s</code> — <b>%d</b> right spot (🟩) · <b>%d</b> wrong spot (🟨) · <b>%d</b> miss (⬛)\n"+
-				"<i>Type another %d-letter English word to keep guessing!</i>",
-			strings.ToUpper(last.word), exact, wrongSpot, miss, wordLen,
+	case len(g.guesses) == 0:
+		return fmt.Sprintf(
+			"%s\n\n%s\n\n<i>Type any %d-letter word to start!</i>",
+			header, boardBlock, wordLen,
 		)
 	default:
-		footer = fmt.Sprintf("<i>Type any %d-letter English word to guess! (🟩 right spot · 🟨 wrong spot · ⬛ miss)</i>", wordLen)
+		return fmt.Sprintf("%s\n\n%s", header, boardBlock)
 	}
-
-	return fmt.Sprintf(
-		"🦭 <b>%d-letter mode</b> · <i>%s</i>\n<i>%d %s</i>\n\n%s\n\n%s",
-		wordLen, modeLabel, len(g.guesses), guessLabel, boardBlock, footer,
-	)
 }
 
 func renderSealWordLobby(g *sealWordGame) (string, gotgbot.InlineKeyboardMarkup) {

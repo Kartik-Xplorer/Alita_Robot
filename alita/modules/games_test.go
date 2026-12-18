@@ -146,7 +146,7 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 		target:    "land",
 	}
 	r4 := m.processSealWordInput(-1004, 10, "Alice", "love")
-	if !r4.accepted || !strings.Contains(r4.boardText, "4-letter mode") || !strings.Contains(r4.boardText, "L O V E") {
+	if !r4.accepted || !strings.Contains(r4.boardText, "4-letter mode") || !strings.Contains(r4.boardText, "LOVE") {
 		t.Fatalf("expected 4-letter native board, got accepted=%v text=%q", r4.accepted, r4.boardText)
 	}
 	endText, endMsgID, ok := m.giveUpSealWord(-1004)

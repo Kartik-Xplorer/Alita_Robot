@@ -50,18 +50,24 @@ func TestLetterTide_FirstWordSetsAnchorAndDifficultyScales(t *testing.T) {
 	m.letterTides[-1001] = g
 
 	// Non-turn user (Bob) is ignored.
-	if handled, _, _ := m.processLetterTideWord(-1001, 2, "shark"); handled {
+	if handled, _, _, _ := m.processLetterTideWord(-1001, 2, "shark"); handled {
 		t.Fatalf("expected non-turn player to be ignored")
 	}
 
 	// Player 1 (Alice) sets anchor letter 's' with "shark".
-	handled, editText, winMsg := m.processLetterTideWord(-1001, 1, "shark")
-	if !handled || winMsg != "" || !strings.Contains(editText, "<code>S</code>") {
-		t.Fatalf("expected anchor letter S to lock, got handled=%v edit=%q win=%q", handled, editText, winMsg)
+	handled, editText, winMsg, retryMsg := m.processLetterTideWord(-1001, 1, "shark")
+	if !handled || winMsg != "" || retryMsg != "" || !strings.Contains(editText, "<code>S</code>") {
+		t.Fatalf("expected anchor letter S to lock, got handled=%v edit=%q win=%q retry=%q", handled, editText, winMsg, retryMsg)
+	}
+
+	// Player 2 (Bob) repeats already-used word "shark" -> NOT eliminated, gets retry notice.
+	handled, nextText, winMsg, retryMsg := m.processLetterTideWord(-1001, 2, "shark")
+	if !handled || winMsg != "" || nextText != "" || !strings.Contains(retryMsg, "already used") || len(g.players) != 2 {
+		t.Fatalf("expected duplicate word to warn without eliminating, got handled=%v next=%q win=%q retry=%q players=%d", handled, nextText, winMsg, retryMsg, len(g.players))
 	}
 
 	// Player 2 (Bob) sends wrong starting letter -> eliminated, Alice wins!
-	handled, _, winMsg = m.processLetterTideWord(-1001, 2, "whale")
+	handled, _, winMsg, _ = m.processLetterTideWord(-1001, 2, "whale")
 	if !handled || !strings.Contains(winMsg, "Alice") {
 		t.Fatalf("expected Alice to win after Bob's wrong-letter word, got handled=%v win=%q", handled, winMsg)
 	}
@@ -129,7 +135,7 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 		t.Fatalf("expected Alice to solve solo SealWord in 8 guesses, got handled=%v done=%q", handled, doneMsg)
 	}
 
-	// 4-letter mode + PNG rendering + Give up reveals the secret word.
+	// 4-letter mode + native Telegram board + Give up reveals the secret word.
 	m.sealWords[-1004] = &sealWordGame{
 		chatID:    -1004,
 		hostID:    10,
@@ -140,12 +146,12 @@ func TestSealWord_EvaluateGuessAndModes(t *testing.T) {
 		target:    "land",
 	}
 	r4 := m.processSealWordInput(-1004, 10, "Alice", "love")
-	if !r4.accepted || len(r4.boardPNG) == 0 {
-		t.Fatalf("expected 4-letter guess to produce PNG board, got accepted=%v pngLen=%d", r4.accepted, len(r4.boardPNG))
+	if !r4.accepted || !strings.Contains(r4.boardText, "4-letter mode") || !strings.Contains(r4.boardText, "L O V E") {
+		t.Fatalf("expected 4-letter native board, got accepted=%v text=%q", r4.accepted, r4.boardText)
 	}
-	endText, endPNG, endMsgID, targetUpper, ok := m.giveUpSealWord(-1004)
-	if !ok || endMsgID != 55 || targetUpper != "LAND" || len(endPNG) == 0 || !strings.Contains(endText, "LAND") {
-		t.Fatalf("expected giveUpSealWord to reveal LAND with PNG, got ok=%v msgID=%d target=%q png=%d text=%q", ok, endMsgID, targetUpper, len(endPNG), endText)
+	endText, endMsgID, ok := m.giveUpSealWord(-1004)
+	if !ok || endMsgID != 55 || !strings.Contains(endText, "LAND") {
+		t.Fatalf("expected giveUpSealWord to reveal LAND, got ok=%v msgID=%d text=%q", ok, endMsgID, endText)
 	}
 
 	// Few-players mode: user 10 and 20 allowed, user 30 ignored.

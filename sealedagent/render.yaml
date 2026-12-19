@@ -3,6 +3,7 @@ services:
   - type: web
     name: sealed-agent
     runtime: docker
+    rootDir: sealedagent
     dockerfilePath: ./docker/alpine
     dockerContext: .
     healthCheckPath: /health

@@ -13,6 +13,7 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/callbackquery"
+	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/inlinequery"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
 	log "github.com/sirupsen/logrus"
 
@@ -149,13 +150,14 @@ var spyPrompts = []spyPrompt{
 }
 
 type whisperEntry struct {
-	id        string
-	fromID    int64
-	fromName  string
-	toID      int64
-	toName    string
-	text      string
-	createdAt time.Time
+	id         string
+	fromID     int64
+	fromName   string
+	toID       int64
+	toUsername string // lowercased without @ for inline @username whispers
+	toName     string
+	text       string
+	createdAt  time.Time
 }
 
 type socialGamesManager struct {
@@ -193,6 +195,7 @@ func LoadGamesSocial(dispatcher *ext.Dispatcher) {
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_spy"), gamesSocialModule.cbSpy))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_heist"), gamesSocialModule.cbHeist))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("game_wh"), gamesSocialModule.cbWhisper))
+	dispatcher.AddHandler(handlers.NewInlineQuery(inlinequery.All, gamesSocialModule.inlineWhisper))
 
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Text, gamesSocialModule.handleSocialInput), gamesSocialModule.handlerGroup)
 	log.Info("[Modules] GamesSocial module loaded")
@@ -1261,6 +1264,10 @@ func (moduleStruct) cbHeist(b *gotgbot.Bot, ctx *ext.Context) error {
 // ---------- /whisper ----------
 
 func (m *socialGamesManager) saveWhisper(fromID int64, fromName string, toID int64, toName, text string) *whisperEntry {
+	return m.saveWhisperTarget(fromID, fromName, toID, "", toName, text)
+}
+
+func (m *socialGamesManager) saveWhisperTarget(fromID int64, fromName string, toID int64, toUsername, toName, text string) *whisperEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -1274,26 +1281,34 @@ func (m *socialGamesManager) saveWhisper(fromID int64, fromName string, toID int
 	}
 
 	w := &whisperEntry{
-		id:        strconv.FormatInt(now.UnixNano(), 36),
-		fromID:    fromID,
-		fromName:  fromName,
-		toID:      toID,
-		toName:    toName,
-		text:      text,
-		createdAt: now,
+		id:         strconv.FormatInt(now.UnixNano(), 36),
+		fromID:     fromID,
+		fromName:   fromName,
+		toID:       toID,
+		toUsername: strings.ToLower(strings.TrimPrefix(strings.TrimSpace(toUsername), "@")),
+		toName:     toName,
+		text:       text,
+		createdAt:  now,
 	}
 	m.whispers[w.id] = w
 	return w
 }
 
-func (m *socialGamesManager) readWhisper(id string, viewerID int64) (alert string, allowed bool, found bool) {
+func (m *socialGamesManager) readWhisper(id string, viewerID int64, viewerUsername ...string) (alert string, allowed bool, found bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w, ok := m.whispers[id]
 	if !ok {
 		return "💨 This whisper has faded into the ocean.", false, false
 	}
-	if viewerID != w.toID && viewerID != w.fromID {
+	vUname := ""
+	if len(viewerUsername) > 0 {
+		vUname = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(viewerUsername[0]), "@"))
+	}
+	isSender := viewerID != 0 && viewerID == w.fromID
+	isTargetID := w.toID != 0 && viewerID == w.toID
+	isTargetUsername := w.toUsername != "" && vUname != "" && vUname == w.toUsername
+	if !isSender && !isTargetID && !isTargetUsername {
 		return fmt.Sprintf("🔒 Private whisper between %s and %s.", w.fromName, w.toName), false, true
 	}
 	return fmt.Sprintf("🤫 Whisper from %s:\n\n%s", w.fromName, w.text), true, true
@@ -1378,10 +1393,98 @@ func (moduleStruct) cbWhisper(b *gotgbot.Bot, ctx *ext.Context) error {
 		return answerInvalidCallback(b, ctx, query)
 	}
 	id, _ := decoded.Field("id")
-	alert, _, _ := defaultSocialGames.readWhisper(id, query.From.Id)
+	alert, _, _ := defaultSocialGames.readWhisper(id, query.From.Id, query.From.Username)
 	_, _ = query.Answer(b, &gotgbot.AnswerCallbackQueryOpts{
 		Text:      alert,
 		ShowAlert: true,
+	})
+	return ext.EndGroups
+}
+
+func parseInlineWhisperQuery(raw string) (targetUname, secretText string, ok bool) {
+	q := strings.TrimSpace(raw)
+	if q == "" {
+		return "", "", false
+	}
+	fields := strings.Fields(q)
+	if len(fields) < 2 {
+		return "", "", false
+	}
+	targetUname = strings.TrimPrefix(fields[0], "@")
+	if targetUname == "" {
+		return "", "", false
+	}
+	// Preserve original spacing in the secret message after the first token.
+	idx := strings.Index(q, fields[0])
+	secretText = strings.TrimSpace(q[idx+len(fields[0]):])
+	if secretText == "" {
+		return "", "", false
+	}
+	return targetUname, secretText, true
+}
+
+func (moduleStruct) inlineWhisper(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.InlineQuery == nil {
+		return ext.EndGroups
+	}
+	iq := ctx.InlineQuery
+	cacheOne := int64(1)
+	cacheZero := int64(0)
+	targetUname, secretText, ok := parseInlineWhisperQuery(iq.Query)
+	if !ok {
+		_, _ = iq.Answer(b, []gotgbot.InlineQueryResult{}, &gotgbot.AnswerInlineQueryOpts{
+			IsPersonal: true,
+			CacheTime:  &cacheOne,
+			Button: &gotgbot.InlineQueryResultsButton{
+				Text:           "🤫 Type: @username your secret message",
+				StartParameter: "whisper_help",
+			},
+		})
+		return ext.EndGroups
+	}
+	if len([]rune(secretText)) > 170 {
+		_, _ = iq.Answer(b, []gotgbot.InlineQueryResult{
+			gotgbot.InlineQueryResultArticle{
+				Id:          "whisper_too_long",
+				Title:       "⚠️ Whisper too long (max 170 characters)",
+				Description: "Shorten your message so Telegram can display it in a popup.",
+				InputMessageContent: gotgbot.InputTextMessageContent{
+					MessageText: "🤫 Keep whispers under 170 characters!",
+				},
+			},
+		}, &gotgbot.AnswerInlineQueryOpts{IsPersonal: true, CacheTime: &cacheOne})
+		return ext.EndGroups
+	}
+
+	targetID := extraction.GetUserId(b, "@"+targetUname)
+	displayTarget := "@" + targetUname
+	fromName := playerDisplayName(&iq.From)
+	w := defaultSocialGames.saveWhisperTarget(iq.From.Id, fromName, targetID, targetUname, displayTarget, secretText)
+
+	kb := &gotgbot.InlineKeyboardMarkup{
+		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+			{{
+				Text:         "👁️ Read Whisper",
+				CallbackData: encodeCallbackData("game_wh", map[string]string{"id": w.id}),
+			}},
+		},
+	}
+	res := gotgbot.InlineQueryResultArticle{
+		Id:          w.id,
+		Title:       fmt.Sprintf("🤫 Send whisper to %s", displayTarget),
+		Description: "Only " + displayTarget + " and you can read this secret",
+		InputMessageContent: gotgbot.InputTextMessageContent{
+			MessageText: fmt.Sprintf(
+				"🤫 <b>Whisper</b> from <b>%s</b> → <b>%s</b>",
+				html.EscapeString(fromName), html.EscapeString(displayTarget),
+			),
+			ParseMode: formatting.HTML,
+		},
+		ReplyMarkup: kb,
+	}
+	_, _ = iq.Answer(b, []gotgbot.InlineQueryResult{res}, &gotgbot.AnswerInlineQueryOpts{
+		IsPersonal: true,
+		CacheTime:  &cacheZero,
 	})
 	return ext.EndGroups
 }

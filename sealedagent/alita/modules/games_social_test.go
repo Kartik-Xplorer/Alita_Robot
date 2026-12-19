@@ -136,4 +136,19 @@ func TestShipCard_And_SocialExtraHelpers(t *testing.T) {
 	if _, _, ok := parseBirthdayArg("31-04"); ok {
 		t.Fatalf("expected 31-04 to be rejected")
 	}
+
+	// Inline whisper parsing & username-based visibility
+	if u, txt, ok := parseInlineWhisperQuery("@alice meet me at the reef"); !ok || u != "alice" || txt != "meet me at the reef" {
+		t.Fatalf("unexpected inline whisper parse: u=%q txt=%q ok=%v", u, txt, ok)
+	}
+	if u, txt, ok := parseInlineWhisperQuery("bob hello"); !ok || u != "bob" || txt != "hello" {
+		t.Fatalf("expected bare username inline whisper parse, got u=%q txt=%q ok=%v", u, txt, ok)
+	}
+	wi := defaultSocialGames.saveWhisperTarget(101, "Synqed", 0, "Alice", "@Alice", "top secret")
+	if _, allowed, found := defaultSocialGames.readWhisper(wi.id, 999, "charlie"); !found || allowed {
+		t.Fatalf("expected non-recipient username to be blocked")
+	}
+	if alert, allowed, found := defaultSocialGames.readWhisper(wi.id, 202, "alice"); !found || !allowed || !strings.Contains(alert, "top secret") {
+		t.Fatalf("expected matching username (case-insensitive) to read whisper, got found=%v allowed=%v alert=%q", found, allowed, alert)
+	}
 }

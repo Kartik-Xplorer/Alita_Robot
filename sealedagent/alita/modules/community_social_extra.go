@@ -16,9 +16,11 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/divkix/Alita_Robot/alita/config"
 	"github.com/divkix/Alita_Robot/alita/db"
 	"github.com/divkix/Alita_Robot/alita/db/crew"
 	"github.com/divkix/Alita_Robot/alita/utils/chat_status"
+	"github.com/divkix/Alita_Robot/alita/utils/extraction"
 	"github.com/divkix/Alita_Robot/alita/utils/formatting"
 	"github.com/divkix/Alita_Robot/alita/utils/jobs"
 	"github.com/divkix/Alita_Robot/alita/utils/tracing"
@@ -39,7 +41,8 @@ type confessDraft struct {
 	groupTitle    string
 	groupUsername string
 	targetUser    string // optional "@username"
-	stage         string // "await_target" or "await_msg"
+	isPublic      bool   // when targetUser != "", true = public blockquote, false = private button
+	stage         string // "await_target", "await_visibility", or "await_msg"
 }
 
 type extraStore struct {
@@ -60,6 +63,7 @@ var defaultExtra = &extraStore{
 func LoadSocialExtra(dispatcher *ext.Dispatcher) {
 	dispatcher.AddHandler(handlers.NewCommand("remind", socialExtraModule.cmdRemind))
 	dispatcher.AddHandler(handlers.NewCommand("confess", socialExtraModule.cmdConfess))
+	dispatcher.AddHandler(handlers.NewCommand("clearconfess", socialExtraModule.cmdClearConfess))
 	dispatcher.AddHandler(handlers.NewCommand("birthday", socialExtraModule.cmdBirthday))
 	dispatcher.AddHandler(handlers.NewCallback(callbackquery.Prefix("confess_cb"), socialExtraModule.cbConfess))
 	dispatcher.AddHandlerToGroup(handlers.NewMessage(message.Text, socialExtraModule.handleConfessPMInput), socialExtraModule.handlerGroup)
@@ -238,11 +242,35 @@ func (moduleStruct) cmdConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 		}
 
 		text := strings.TrimSpace(strings.Join(args, " "))
-		if len([]rune(text)) > 600 {
-			text = string([]rune(text)[:600]) + "…"
+		var targetUser string
+		if strings.HasPrefix(text, "@") {
+			if fields := strings.Fields(text); len(fields) >= 2 {
+				targetUser = fields[0]
+				text = strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+			}
 		}
 		_, _ = b.DeleteMessage(chat.Id, msg.MessageId, nil)
 		num := nextConfessNumber(trCtx, chat.Id)
+		if targetUser != "" {
+			if len([]rune(text)) > 170 {
+				text = string([]rune(text)[:169]) + "…"
+			}
+			targetID := extraction.GetUserId(b, targetUser)
+			w := defaultSocialGames.saveAnonymousWhisper(user.Id, targetID, targetUser, targetUser, text)
+			kb := gotgbot.InlineKeyboardMarkup{
+				InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+					{{Text: "👁️ Read Confession", Style: "primary", CallbackData: encodeCallbackData("game_wh", map[string]string{"id": w.id})}},
+				},
+			}
+			_, _ = b.SendMessage(chat.Id, fmt.Sprintf(
+				"🤫 <b>Anonymous Confession #%d</b>\n🎯 <b>For:</b> %s\n\n<i>Only %s can open this confession.</i>",
+				num, html.EscapeString(targetUser), html.EscapeString(targetUser),
+			), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
+			return ext.EndGroups
+		}
+		if len([]rune(text)) > 600 {
+			text = string([]rune(text)[:600]) + "…"
+		}
 		_, _ = b.SendMessage(chat.Id, fmt.Sprintf(
 			"🤫 <b>Confession #%d</b>\n\n<blockquote>%s</blockquote>",
 			num, html.EscapeString(text),
@@ -253,6 +281,7 @@ func (moduleStruct) cmdConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 	// Private chat: /confess <group_id> <text> OR uses saved deep-link target group
 	var targetChatID int64
 	var targetUser string
+	var isPublic bool
 	var groupLabel string
 	var body string
 	if len(args) >= 2 {
@@ -266,6 +295,7 @@ func (moduleStruct) cmdConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 		if draft := defaultExtra.pendingConf[user.Id]; draft != nil {
 			targetChatID = draft.chatID
 			targetUser = draft.targetUser
+			isPublic = draft.isPublic
 			groupLabel = draft.groupTitle
 		}
 		defaultExtra.mu.Unlock()
@@ -283,7 +313,44 @@ func (moduleStruct) cmdConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 			body = strings.TrimSpace(strings.TrimPrefix(body, fields[0]))
 		}
 	}
-	return postAnonymousConfession(b, msg, user.Id, targetChatID, groupLabel, targetUser, body, trCtx)
+	return postAnonymousConfession(b, msg, user.Id, targetChatID, groupLabel, targetUser, isPublic, body, trCtx)
+}
+
+func (moduleStruct) cmdClearConfess(b *gotgbot.Bot, ctx *ext.Context) error {
+	if ctx == nil || ctx.EffectiveMessage == nil || ctx.EffectiveChat == nil || ctx.EffectiveUser == nil {
+		return ext.EndGroups
+	}
+	msg, chat, user := ctx.EffectiveMessage, ctx.EffectiveChat, ctx.EffectiveUser
+	if chat.Type != "private" {
+		_, _ = msg.Reply(b, "🔒 Use <code>/clearconfess</code> in PM with me.", &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+		return ext.EndGroups
+	}
+	if config.AppConfig == nil || user.Id != config.AppConfig.OwnerId {
+		_, _ = msg.Reply(b, "🦭 Only the bot owner can clear confession data.", nil)
+		return ext.EndGroups
+	}
+
+	defaultExtra.mu.Lock()
+	draftsCleared := len(defaultExtra.pendingConf)
+	statesCleared := len(defaultExtra.confess)
+	defaultExtra.pendingConf = make(map[int64]*confessDraft)
+	defaultExtra.confess = make(map[int64]*confessState)
+	defaultExtra.mu.Unlock()
+
+	privCleared := defaultSocialGames.clearAnonymousWhispers()
+	dbCleared := int64(0)
+	if db.DB != nil {
+		res := db.DB.WithContext(tracing.UpdateContext(ctx)).Exec(`DELETE FROM confess_settings`)
+		if res.Error == nil {
+			dbCleared = res.RowsAffected
+		}
+	}
+
+	_, _ = msg.Reply(b, fmt.Sprintf(
+		"🧹 <b>Confession data cleared!</b>\n• Private confessions removed: <b>%d</b>\n• Active PM drafts cleared: <b>%d</b>\n• Group states/counters reset: <b>%d</b> (DB rows: <b>%d</b>)",
+		privCleared, draftsCleared, statesCleared, dbCleared,
+	), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
+	return ext.EndGroups
 }
 
 func formatConfessGroupLabel(b *gotgbot.Bot, chatID int64) (title, username string) {
@@ -300,30 +367,49 @@ func formatConfessGroupLabel(b *gotgbot.Bot, chatID int64) (title, username stri
 	return title, username
 }
 
-func postAnonymousConfession(b *gotgbot.Bot, replyMsg *gotgbot.Message, userID, targetChatID int64, groupTitle, targetUser, body string, trCtx context.Context) error {
+func postAnonymousConfession(b *gotgbot.Bot, replyMsg *gotgbot.Message, userID, targetChatID int64, groupTitle, targetUser string, isPublic bool, body string, trCtx context.Context) error {
 	if !getConfessEnabled(trCtx, targetChatID) {
 		_, _ = replyMsg.Reply(b, "⚓ Confessions are not enabled in that group.", nil)
 		return ext.EndGroups
 	}
-	if len([]rune(body)) > 600 {
-		body = string([]rune(body)[:600]) + "…"
-	}
 	num := nextConfessNumber(trCtx, targetChatID)
 
-	var text string
-	if targetUser != "" {
-		text = fmt.Sprintf(
+	var err error
+	if targetUser != "" && !isPublic {
+		// Private targeted confession: only the tagged recipient can open it via popup.
+		if len([]rune(body)) > 170 {
+			body = string([]rune(body)[:169]) + "…"
+		}
+		targetID := extraction.GetUserId(b, targetUser)
+		w := defaultSocialGames.saveAnonymousWhisper(userID, targetID, targetUser, targetUser, body)
+		kb := gotgbot.InlineKeyboardMarkup{
+			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+				{{Text: "👁️ Read Confession", Style: "primary", CallbackData: encodeCallbackData("game_wh", map[string]string{"id": w.id})}},
+			},
+		}
+		_, err = b.SendMessage(targetChatID, fmt.Sprintf(
+			"🤫 <b>Anonymous Confession #%d</b>\n🎯 <b>For:</b> %s\n\n<i>Only %s can open this confession.</i>",
+			num, html.EscapeString(targetUser), html.EscapeString(targetUser),
+		), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML, ReplyMarkup: kb})
+	} else if targetUser != "" && isPublic {
+		if len([]rune(body)) > 600 {
+			body = string([]rune(body)[:600]) + "…"
+		}
+		_, err = b.SendMessage(targetChatID, fmt.Sprintf(
 			"🤫 <b>Confession #%d</b>\n🎯 <b>For:</b> %s\n\n<blockquote>%s</blockquote>",
 			num, html.EscapeString(targetUser), html.EscapeString(body),
-		)
+		), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 	} else {
-		text = fmt.Sprintf(
+		if len([]rune(body)) > 600 {
+			body = string([]rune(body)[:600]) + "…"
+		}
+		_, err = b.SendMessage(targetChatID, fmt.Sprintf(
 			"🤫 <b>Confession #%d</b>\n\n<blockquote>%s</blockquote>",
 			num, html.EscapeString(body),
-		)
+		), &gotgbot.SendMessageOpts{ParseMode: formatting.HTML})
 	}
 
-	if _, err := b.SendMessage(targetChatID, text, &gotgbot.SendMessageOpts{ParseMode: formatting.HTML}); err != nil {
+	if err != nil {
 		_, _ = replyMsg.Reply(b, "🦑 Could not deliver confession to that group. Make sure I'm still a member there.", nil)
 		return ext.EndGroups
 	}
@@ -417,9 +503,18 @@ func (moduleStruct) cbConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 	}
 	if act == "all" {
 		draft.targetUser = ""
+		draft.isPublic = true
+		draft.stage = "await_msg"
+	} else if act == "vis_private" {
+		draft.isPublic = false
+		draft.stage = "await_msg"
+	} else if act == "vis_public" {
+		draft.isPublic = true
 		draft.stage = "await_msg"
 	}
 	title := draft.groupTitle
+	targetUser := draft.targetUser
+	isPublic := draft.isPublic
 	defaultExtra.mu.Unlock()
 
 	_, _ = query.Answer(b, nil)
@@ -429,10 +524,26 @@ func (moduleStruct) cbConfess(b *gotgbot.Bot, ctx *ext.Context) error {
 				{{Text: "❌ Cancel", CallbackData: encodeCallbackData("confess_cb", map[string]string{"act": "cancel"})}},
 			},
 		}
+		var prompt string
+		if targetUser != "" {
+			visLabel := "🔒 Private (only " + html.EscapeString(targetUser) + " can read, max 170 chars)"
+			if isPublic {
+				visLabel = "📢 Public (everyone in group can read)"
+			}
+			prompt = fmt.Sprintf(
+				"🤫 <b>Anonymous Confession</b>\n📍 <b>Group:</b> %s\n🎯 <b>For:</b> %s\n👁️ <b>Visibility:</b> %s\n\n✍️ Type your confession message now:",
+				html.EscapeString(title), html.EscapeString(targetUser), visLabel,
+			)
+		} else {
+			prompt = fmt.Sprintf(
+				"🤫 <b>Anonymous Confession</b>\n📍 <b>Group:</b> %s\n📢 <b>For:</b> Everyone (Public)\n\n✍️ Type your confession message now:",
+				html.EscapeString(title),
+			)
+		}
 		_, _, _ = b.EditMessageText(&gotgbot.EditMessageTextOpts{
 			ChatId:      query.Message.GetChat().Id,
 			MessageId:   query.Message.GetMessageId(),
-			Text:        fmt.Sprintf("🤫 <b>Anonymous Confession</b>\n📍 <b>Group:</b> %s\n📢 <b>For:</b> Everyone\n\n✍️ Type your confession message now:", html.EscapeString(title)),
+			Text:        prompt,
 			ParseMode:   formatting.HTML,
 			ReplyMarkup: kb,
 		})
@@ -465,17 +576,22 @@ func (moduleStruct) handleConfessPMInput(b *gotgbot.Bot, ctx *ext.Context) error
 		fields := strings.Fields(text)
 		if len(fields) == 1 && len([]rune(fields[0])) > 1 {
 			draft.targetUser = fields[0]
-			draft.stage = "await_msg"
+			draft.isPublic = false
+			draft.stage = "await_visibility"
 			title := draft.groupTitle
 			defaultExtra.mu.Unlock()
 
 			kb := gotgbot.InlineKeyboardMarkup{
 				InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+					{
+						{Text: "🔒 Private (Only Them)", CallbackData: encodeCallbackData("confess_cb", map[string]string{"act": "vis_private"})},
+						{Text: "📢 Public (Everyone)", CallbackData: encodeCallbackData("confess_cb", map[string]string{"act": "vis_public"})},
+					},
 					{{Text: "❌ Cancel", CallbackData: encodeCallbackData("confess_cb", map[string]string{"act": "cancel"})}},
 				},
 			}
 			_, _ = ctx.EffectiveMessage.Reply(b, fmt.Sprintf(
-				"🤫 <b>Anonymous Confession</b>\n📍 <b>Group:</b> %s\n🎯 <b>For:</b> %s\n\n✍️ Now send your confession message:",
+				"🤫 <b>Anonymous Confession</b>\n📍 <b>Group:</b> %s\n🎯 <b>For:</b> %s\n\nChoose who can read this confession (or send your message now for <b>Private</b>):",
 				html.EscapeString(title), html.EscapeString(fields[0]),
 			), &gotgbot.SendMessageOpts{
 				ParseMode:   formatting.HTML,
@@ -492,9 +608,10 @@ func (moduleStruct) handleConfessPMInput(b *gotgbot.Bot, ctx *ext.Context) error
 	targetChatID := draft.chatID
 	groupTitle := draft.groupTitle
 	targetUser := draft.targetUser
+	isPublic := draft.isPublic
 	defaultExtra.mu.Unlock()
 
-	return postAnonymousConfession(b, ctx.EffectiveMessage, user.Id, targetChatID, groupTitle, targetUser, text, tracing.UpdateContext(ctx))
+	return postAnonymousConfession(b, ctx.EffectiveMessage, user.Id, targetChatID, groupTitle, targetUser, isPublic, text, tracing.UpdateContext(ctx))
 }
 
 // ---------- /birthday ----------

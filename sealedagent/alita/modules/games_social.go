@@ -150,14 +150,15 @@ var spyPrompts = []spyPrompt{
 }
 
 type whisperEntry struct {
-	id         string
-	fromID     int64
-	fromName   string
-	toID       int64
-	toUsername string // lowercased without @ for inline @username whispers
-	toName     string
-	text       string
-	createdAt  time.Time
+	id          string
+	fromID      int64
+	fromName    string
+	toID        int64
+	toUsername  string // lowercased without @ for inline @username whispers
+	toName      string
+	text        string
+	isAnonymous bool
+	createdAt   time.Time
 }
 
 type socialGamesManager struct {
@@ -1267,7 +1268,28 @@ func (m *socialGamesManager) saveWhisper(fromID int64, fromName string, toID int
 	return m.saveWhisperTarget(fromID, fromName, toID, "", toName, text)
 }
 
+func (m *socialGamesManager) clearAnonymousWhispers() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	removed := 0
+	for k, v := range m.whispers {
+		if v != nil && v.isAnonymous {
+			delete(m.whispers, k)
+			removed++
+		}
+	}
+	return removed
+}
+
 func (m *socialGamesManager) saveWhisperTarget(fromID int64, fromName string, toID int64, toUsername, toName, text string) *whisperEntry {
+	return m.saveWhisperInternal(fromID, fromName, toID, toUsername, toName, text, false)
+}
+
+func (m *socialGamesManager) saveAnonymousWhisper(fromID, toID int64, toUsername, toName, text string) *whisperEntry {
+	return m.saveWhisperInternal(fromID, "Anonymous", toID, toUsername, toName, text, true)
+}
+
+func (m *socialGamesManager) saveWhisperInternal(fromID int64, fromName string, toID int64, toUsername, toName, text string, isAnonymous bool) *whisperEntry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -1281,14 +1303,15 @@ func (m *socialGamesManager) saveWhisperTarget(fromID int64, fromName string, to
 	}
 
 	w := &whisperEntry{
-		id:         strconv.FormatInt(now.UnixNano(), 36),
-		fromID:     fromID,
-		fromName:   fromName,
-		toID:       toID,
-		toUsername: strings.ToLower(strings.TrimPrefix(strings.TrimSpace(toUsername), "@")),
-		toName:     toName,
-		text:       text,
-		createdAt:  now,
+		id:          strconv.FormatInt(now.UnixNano(), 36),
+		fromID:      fromID,
+		fromName:    fromName,
+		toID:        toID,
+		toUsername:  strings.ToLower(strings.TrimPrefix(strings.TrimSpace(toUsername), "@")),
+		toName:      toName,
+		text:        text,
+		isAnonymous: isAnonymous,
+		createdAt:   now,
 	}
 	m.whispers[w.id] = w
 	return w
@@ -1309,7 +1332,13 @@ func (m *socialGamesManager) readWhisper(id string, viewerID int64, viewerUserna
 	isTargetID := w.toID != 0 && viewerID == w.toID
 	isTargetUsername := w.toUsername != "" && vUname != "" && vUname == w.toUsername
 	if !isSender && !isTargetID && !isTargetUsername {
+		if w.isAnonymous {
+			return fmt.Sprintf("🔒 Private confession for %s.", w.toName), false, true
+		}
 		return fmt.Sprintf("🔒 Private whisper between %s and %s.", w.fromName, w.toName), false, true
+	}
+	if w.isAnonymous {
+		return fmt.Sprintf("🤫 Anonymous Confession:\n\n%s", w.text), true, true
 	}
 	return fmt.Sprintf("🤫 Whisper from %s:\n\n%s", w.fromName, w.text), true, true
 }
